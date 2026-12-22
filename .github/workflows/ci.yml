@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LUA_VERSION: 5.1.5
+  LUACHECK_VERSION: 1.2.0
+  LUAFILESYSTEM_VERSION: 1_8_0
+  ARGPARSE_VERSION: 0.7.1
+  STYLUA_VERSION: 2.7.0
+
+jobs:
+  lua-checks:
+    name: Lua 5.1 syntax, lint, and format
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Lua 5.1, luacheck, and stylua
+        id: cache-lua-tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lua-ci-tools
+          key: lua-ci-tools-${{ runner.os }}-lua-${{ env.LUA_VERSION }}-luacheck-${{ env.LUACHECK_VERSION }}-lfs-${{ env.LUAFILESYSTEM_VERSION }}-argparse-${{ env.ARGPARSE_VERSION }}-stylua-${{ env.STYLUA_VERSION }}
+
+      - name: Install Lua 5.1, luacheck, and stylua
+        if: steps.cache-lua-tools.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLS_DIR="$RUNNER_TEMP/lua-ci-tools"
+          BUILD_DIR="$(mktemp -d)"
+          trap 'rm -rf "$BUILD_DIR"' EXIT
+
+          mkdir -p "$TOOLS_DIR/bin" "$TOOLS_DIR/share/lua/5.1" "$TOOLS_DIR/lib/lua/5.1"
+
+          # Build Lua 5.1 (with POSIX + dlopen support, no readline required)
+          curl -fsSL "https://www.lua.org/ftp/lua-${LUA_VERSION}.tar.gz" | tar -xz -C "$BUILD_DIR"
+          make -C "$BUILD_DIR/lua-${LUA_VERSION}/src" all \
+            MYCFLAGS="-fPIC -DLUA_USE_POSIX -DLUA_USE_DLOPEN" \
+            MYLIBS="-Wl,-E -ldl"
+          make -C "$BUILD_DIR/lua-${LUA_VERSION}" install INSTALL_TOP="$TOOLS_DIR"
+
+          # Build LuaFileSystem (required by luacheck)
+          curl -fsSL "https://github.com/lunarmodules/luafilesystem/archive/refs/tags/v${LUAFILESYSTEM_VERSION}.tar.gz" \
+            | tar -xz -C "$BUILD_DIR"
+          gcc -O2 -fPIC -I"$TOOLS_DIR/include" -shared \
+            -o "$TOOLS_DIR/lib/lua/5.1/lfs.so" \
+            "$BUILD_DIR/luafilesystem-${LUAFILESYSTEM_VERSION}/src/lfs.c"
+
+          # Install argparse and luacheck
+          curl -fsSL "https://raw.githubusercontent.com/luarocks/argparse/${ARGPARSE_VERSION}/src/argparse.lua" \
+            -o "$TOOLS_DIR/share/lua/5.1/argparse.lua"
+          curl -fsSL "https://github.com/lunarmodules/luacheck/archive/refs/tags/v${LUACHECK_VERSION}.tar.gz" \
+            | tar -xz -C "$BUILD_DIR"
+          cp -r "$BUILD_DIR/luacheck-${LUACHECK_VERSION}/src/luacheck" "$TOOLS_DIR/share/lua/5.1/"
+          cp "$BUILD_DIR/luacheck-${LUACHECK_VERSION}/bin/luacheck.lua" "$TOOLS_DIR/share/lua/5.1/luacheck_cli.lua"
+
+          cat << 'EOF' > "$TOOLS_DIR/bin/luacheck"
+          #!/usr/bin/env sh
+          set -eu
+          ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+          LUA_PATH="${ROOT_DIR}/share/lua/5.1/?.lua;${ROOT_DIR}/share/lua/5.1/?/init.lua;;" \
+          LUA_CPATH="${ROOT_DIR}/lib/lua/5.1/?.so;;" \
+            exec "${ROOT_DIR}/bin/lua" "${ROOT_DIR}/share/lua/5.1/luacheck_cli.lua" "$@"
+          EOF
+          chmod +x "$TOOLS_DIR/bin/luacheck"
+
+          # Download StyLua binary
+          curl -fsSL "https://github.com/JohnnyMorganz/stylua/releases/download/v${STYLUA_VERSION}/stylua-linux-x86_64.zip" \
+            -o "$BUILD_DIR/stylua.zip"
+          unzip -o "$BUILD_DIR/stylua.zip" stylua -d "$TOOLS_DIR/bin"
+          chmod +x "$TOOLS_DIR/bin/stylua"
+
+      - name: Add Lua CI tools to PATH
+        shell: bash
+        run: echo "$RUNNER_TEMP/lua-ci-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Verify tool versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          lua -v
+          luac -v
+          luacheck --version
+          stylua --version
+
+      - name: Check Lua 5.1 syntax (including embedded WATCH_SCRIPT)
+        shell: bash
+        run: |
+          set -euo pipefail
+          luac -p init.lua examples/init.lua
+          watch_script="$(mktemp)"
+          trap 'rm -f "$watch_script"' EXIT
+          lua -e '
+            local f = assert(io.open("init.lua", "r"))
+            local src = f:read("*a")
+            f:close()
+            local script = assert(src:match("local%s+WATCH_SCRIPT%s*=%s*%[%[\n?(.-)%]%]"), "WATCH_SCRIPT not found in init.lua")
+            io.write(script)
+          ' > "$watch_script"
+          luac -p "$watch_script"
+
+      - name: Lint with luacheck
+        shell: bash
+        run: luacheck --no-cache --std lua51 --read-globals rex --codes -- init.lua examples/init.lua
+
+      - name: Check formatting with stylua
+        shell: bash
+        run: stylua --check init.lua examples/init.lua
