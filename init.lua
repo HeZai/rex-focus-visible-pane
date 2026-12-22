@@ -27,12 +27,15 @@ local KEYCAP = {
 -- 默认配置（默认仅绑定数字 1~9、0，避免干扰日常 a~z / 空格 / 回车输入）
 local DEFAULTS = {
   key = "cmd+e",
+  -- 可选：交换可见分屏快捷键（默认留空，避免快捷键冲突；也可通过命令面板或 CLI 触发）
+  swap_key = "",
   characters = "1234567890",
-  -- 仅 2 个可见分屏时直接切换，不进入编号选择（对齐 kitty focus_visible_window）
+  -- 仅 2 个可见分屏时直接切换/交换，不进入编号选择（对齐 kitty focus_visible_window）
   skip_when_two = true,
-  -- 焦点分屏与非焦点分屏的颜色标识
+  -- 焦点分屏、非焦点分屏与交换模式的颜色/图标标识
   focused_marker = "🟠",
   normal_marker = "🔵",
+  swap_marker = "🔄",
   -- 无操作超时自动退出秒数
   timeout = 15,
 }
@@ -169,11 +172,30 @@ local function visible_panes(win)
 end
 
 -- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
-local function format_badge_label(ch, orig_label, is_focused, cfg)
-  local marker = is_focused and cfg.focused_marker or cfg.normal_marker
+local function format_badge_label(ch, orig_label, is_focused, cfg, mode)
   local badge = KEYCAP[ch] or ("【" .. ch .. "】")
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
+  if mode == "swap" then
+    local marker = is_focused and (cfg.swap_marker .. " " .. cfg.focused_marker) or cfg.swap_marker
+    return string.format("%s %s 【 SWAP %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
+  end
+  local marker = is_focused and cfg.focused_marker or cfg.normal_marker
   return string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
+end
+
+-- 安全交换两个分屏（防护空值、自交换及跨平铺/浮动层异常）
+local function swap_blocks_safe(session_id, source_block_id, target_block_id)
+  if not source_block_id or not target_block_id or source_block_id == target_block_id then
+    return
+  end
+  local params = {
+    block_id = source_block_id,
+    other_block_id = target_block_id,
+  }
+  if session_id then
+    params.session_id = session_id
+  end
+  pcall(rex.session.swap_blocks, params)
 end
 
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
@@ -238,7 +260,8 @@ local function start_watcher(session_id, snapshot)
 end
 
 -- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
-local function begin_selection(session_id, win, panes, revision, chars, cfg)
+local function begin_selection(session_id, win, panes, revision, chars, cfg, mode)
+  mode = mode or "focus"
   local labels, block_count = {}, 0
   for _, layer in ipairs(win.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
@@ -254,7 +277,7 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
     targets[ch] = { block_id = id, label = label }
     local res = rex.session.set_block_label{
       block_id = id,
-      label = format_badge_label(ch, label, id == win.focused_block_id, cfg),
+      label = format_badge_label(ch, label, id == win.focused_block_id, cfg, mode),
     }
     if res and res.revision then
       revision = math.max(revision, res.revision)
@@ -263,7 +286,13 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
 
   token_seq = token_seq + 1
   local now = os.time()
-  local st = { started_at = now, token = now .. "-" .. token_seq, targets = targets }
+  local st = {
+    started_at = now,
+    token = now .. "-" .. token_seq,
+    targets = targets,
+    mode = mode,
+    source_block_id = win.focused_block_id,
+  }
   pending_by_session[session_id] = st
   st.watcher = start_watcher(session_id, {
     revision = revision,
@@ -316,9 +345,57 @@ function M.setup(user_opts)
     end
     local target = st.targets[wanted_char]
     if target then
-      rex.session.focus_block{ session_id = session_id, block_id = target.block_id }
+      if st.mode == "swap" then
+        swap_blocks_safe(session_id, st.source_block_id, target.block_id)
+      else
+        rex.session.focus_block{ session_id = session_id, block_id = target.block_id }
+      end
     end
     return true
+  end
+
+  local function trigger_selection(ctx, mode)
+    local view, err = rex.session.view{}
+    if view == nil then
+      error(err or "failed to read session view", 0)
+    end
+
+    local session_id = (ctx and ctx.session_id) or view.session_id
+    local st = pending_by_session[session_id]
+    if st then
+      cleanup_session(session_id, st)
+      return
+    end
+
+    local win = find_active_window(view)
+    if not win then
+      return
+    end
+    local panes = visible_panes(win)
+    if #panes <= 1 then
+      return
+    end
+    if mode == "swap" and not win.focused_block_id then
+      return
+    end
+    if cfg.skip_when_two and #panes == 2 then
+      if mode == "swap" then
+        local other = nil
+        if win.focused_block_id == panes[1].block_id then
+          other = panes[2]
+        elseif win.focused_block_id == panes[2].block_id then
+          other = panes[1]
+        end
+        if other then
+          swap_blocks_safe(session_id, win.focused_block_id, other.block_id)
+        end
+      else
+        local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
+        rex.session.focus_block{ block_id = other.block_id }
+      end
+    elseif session_id then
+      begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg, mode)
+    end
   end
 
   -- 主动作：触发可见分屏快速切换
@@ -329,32 +406,19 @@ function M.setup(user_opts)
     category = "Pane",
     keywords = "kitty focus visible window pane number jump switch",
     run = function(ctx)
-      local view, err = rex.session.view{}
-      if view == nil then
-        error(err or "failed to read session view", 0)
-      end
+      trigger_selection(ctx, "focus")
+    end,
+  }
 
-      local session_id = ctx.session_id or view.session_id
-      local st = pending_by_session[session_id]
-      if st then
-        cleanup_session(session_id, st)
-        return
-      end
-
-      local win = find_active_window(view)
-      if not win then
-        return
-      end
-      local panes = visible_panes(win)
-      if #panes <= 1 then
-        return
-      end
-      if cfg.skip_when_two and #panes == 2 then
-        local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
-        rex.session.focus_block{ block_id = other.block_id }
-      elseif session_id then
-        begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg)
-      end
+  -- 交换动作：触发可见分屏单键交换
+  rex.action{
+    name = "swap_visible_pane",
+    title = "Swap Visible Pane",
+    description = "Kitty-style visible pane swapper: swaps immediately on 2 panes, or labels 3+ panes for single-key swap",
+    category = "Pane",
+    keywords = "kitty swap visible window pane number exchange move",
+    run = function(ctx)
+      trigger_selection(ctx, "swap")
     end,
   }
 
@@ -383,6 +447,9 @@ function M.setup(user_opts)
   -- 绑定触发快捷键
   if cfg.key and cfg.key ~= "" then
     rex.bind(cfg.key, "focus_visible_pane")
+  end
+  if cfg.swap_key and cfg.swap_key ~= "" then
+    rex.bind(cfg.swap_key, "swap_visible_pane")
   end
 
   -- 绑定候选单键拦截函数（未激活选择时 return false 直接透传给终端）

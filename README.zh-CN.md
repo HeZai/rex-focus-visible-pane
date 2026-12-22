@@ -29,10 +29,10 @@
 
 ## 核心特性
 
-- **对齐 kitty `focus_visible_window` 的切换逻辑**
+- **对齐 kitty `focus_visible_window` 与 `swap_with_window` 的交互逻辑**
   - **1 个可见分屏**：无操作。
-  - **2 个可见分屏**：直接秒切到另一个分屏，不进入编号选择状态。
-  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在各可见分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`），按**单个数字键**（`1`–`9`、`0`）直接切焦点，无需按回车。
+  - **2 个可见分屏**：直接秒切焦点或秒交换另一个分屏，不进入编号选择状态。
+  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在各可见分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`，交换模式使用 `🔄` 与 `SWAP` 标识），按**单个数字键**（`1`–`9`、`0`）直接切焦点或交换分屏，无需按回车。
 - **零视觉干扰，不改任何 Rex 配置**
   - 不弹出浮动层，彻底没有浮窗顶部操作栏。
   - 不使用 `rex.mode`，不会触发 Rex 延迟 1 秒弹出的按键模式提示框。
@@ -102,12 +102,13 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 | 操作 | 快捷键 / 触发方式 | 行为说明 |
 | --- | --- | --- |
 | 触发分屏切换 | `Cmd+E`（可自定义） | 2 个分屏直接秒切；3+ 分屏显示编号并进入单键选择 |
-| 单键跳到目标分屏 | `1` – `9`、`0` | 立即聚焦对应分屏并无损还原所有分屏标题 |
-| 取消选择 | `Esc`、`Ctrl+C` 或再次按 `Cmd+E` | 取消选择并还原所有分屏原始标题 |
+| 触发分屏交换 | 可选 `swap_key` / 命令面板 / CLI | 2 个分屏直接秒交换；3+ 分屏显示 `SWAP` 编号并进入单键交换 |
+| 单键切换 / 交换 | `1` – `9`、`0` | 立即聚焦或与对应分屏交换位置，并无损还原所有分屏标题 |
+| 取消选择 | `Esc`、`Ctrl+C`、再次按触发键或（交换模式下）按当前焦点分屏编号 | 取消选择并还原所有分屏原始标题 |
 | 手动切换 | 鼠标点击其他分屏 / 方向键切焦 / 切 Tab | 自动退出选择模式并还原所有分屏原始标题 |
 | 超时自动退出 | 无操作等待 `15` 秒（可配置） | 自动退出选择模式并还原所有分屏原始标题 |
 
-也可以在 Rex 命令面板（`Shift+Cmd+P` → 搜索 `Focus Visible Pane`）或终端通过 `rex do focus_visible_pane` 触发。
+也可以在 Rex 命令面板（`Shift+Cmd+P` → 搜索 `Focus Visible Pane` 或 `Swap Visible Pane`）或终端通过 `rex do focus_visible_pane` / `rex do swap_visible_pane` 触发。
 
 ---
 
@@ -118,21 +119,25 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 ```lua
 require("rex-focus-visible-pane").setup({
   key = "cmd+e",
+  swap_key = "",
   characters = "1234567890",
   skip_when_two = true,
   focused_marker = "🟠",
   normal_marker = "🔵",
+  swap_marker = "🔄",
   timeout = 15,
 })
 ```
 
 | 选项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `key` | `string` | `"cmd+e"` | 触发快捷键。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
+| `key` | `string` | `"cmd+e"` | 触发分屏切换的快捷键。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
+| `swap_key` | `string` | `""` | 可选：触发 `swap_visible_pane` 的快捷键（如 `"cmd+shift+e"`）。默认留空避免快捷键冲突，也可通过命令面板、CLI 或 `rex.bind` 触发。 |
 | `characters` | `string` | `"1234567890"` | 候选单键字符顺序。若单 Tab 常超过 10 个分屏，可扩展为 `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`。 |
-| `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接秒切（对齐 kitty）；设为 `false` 则 2 分屏也显示编号。 |
+| `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接秒切/秒交换（对齐 kitty）；设为 `false` 则 2 分屏也显示编号。 |
 | `focused_marker` | `string` | `"🟠"` | 当前焦点分屏的标题栏高亮图标。 |
-| `normal_marker` | `string` | `"🔵"` | 其他可见分屏的标题栏高亮图标。 |
+| `normal_marker` | `string` | `"🔵"` | 切换模式下其他可见分屏的标题栏高亮图标。 |
+| `swap_marker` | `string` | `"🔄"` | 交换模式下各可见分屏的标题栏高亮图标。 |
 | `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。 |
 
 ---

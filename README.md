@@ -29,10 +29,10 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 
 ## Features
 
-- **Exact kitty `focus_visible_window` flow**
+- **Exact kitty `focus_visible_window` & `swap_with_window` flow**
   - **1 visible pane**: no-op.
-  - **2 visible panes**: toggles directly to the other pane instantaneously without entering selection mode.
-  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`).
+  - **2 visible panes**: toggles focus or swaps directly with the other pane instantaneously without entering selection mode.
+  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others, and `🔄` + `SWAP` in swap mode) and lets you jump or swap with a **single keypress** (`1`–`9`, `0`).
 - **Zero visual clutter & zero Rex config changes**
   - No floating windows or extra pane action bars.
   - No `rex.mode` usage (avoids Rex's delayed key-mode hints overlay).
@@ -101,13 +101,14 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 
 | Action | Shortcut / Trigger | Behavior |
 | --- | --- | --- |
-| Trigger switcher | `Cmd+E` (configurable) | 2 panes: instant toggle; 3+ panes: show numbered headers |
-| Jump to pane | `1` – `9`, `0` | Immediately focus that pane and restore all labels |
-| Cancel selection | `Esc`, `Ctrl+C`, or `Cmd+E` again | Cancel and restore all original pane labels |
+| Trigger focus switcher | `Cmd+E` (configurable) | 2 panes: instant toggle; 3+ panes: show numbered headers |
+| Trigger pane swap | Optional `swap_key` / Command Palette / CLI | 2 panes: instant swap; 3+ panes: show `SWAP` numbered headers |
+| Jump or swap pane | `1` – `9`, `0` | Immediately focus or swap with that pane and restore all labels |
+| Cancel selection | `Esc`, `Ctrl+C`, trigger key again, or focused pane's own key (in swap mode) | Cancel and restore all original pane labels |
 | Manual interaction | Click another pane / direction focus / switch tab | Automatically exit selection mode and restore all labels |
 | Auto-expire | Wait `15s` (configurable) | Automatically exit selection mode and restore all labels |
 
-You can also trigger the action from Rex's **Command Palette** (`Shift+Cmd+P` → `Focus Visible Pane`) or CLI (`rex do focus_visible_pane`).
+You can also trigger both actions from Rex's **Command Palette** (`Shift+Cmd+P` → `Focus Visible Pane` / `Swap Visible Pane`) or CLI (`rex do focus_visible_pane` / `rex do swap_visible_pane`).
 
 ---
 
@@ -118,10 +119,12 @@ All options are optional. Pass them into `setup({...})` in `~/.config/rex/init.l
 ```lua
 require("rex-focus-visible-pane").setup({
   key = "cmd+e",
+  swap_key = "",
   characters = "1234567890",
   skip_when_two = true,
   focused_marker = "🟠",
   normal_marker = "🔵",
+  swap_marker = "🔄",
   timeout = 15,
 })
 ```
@@ -129,10 +132,12 @@ require("rex-focus-visible-pane").setup({
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `key` | `string` | `"cmd+e"` | Shortcut to trigger visible pane switching. Set to `""` to bind manually via `rex.bind`. |
+| `swap_key` | `string` | `""` | Optional shortcut to trigger `swap_visible_pane` (e.g. `"cmd+shift+e"`). Empty by default to avoid keybind conflicts; can also be triggered via Command Palette, CLI, or `rex.bind`. |
 | `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints. Extend with letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) if you regularly open 10+ splits in one tab. |
-| `skip_when_two` | `boolean` | `true` | Immediately switch to the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
+| `skip_when_two` | `boolean` | `true` | Immediately switch or swap with the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
 | `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
-| `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |
+| `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes in focus mode. |
+| `swap_marker` | `string` | `"🔄"` | Indicator prefix shown on visible panes during `swap_visible_pane` selection. |
 | `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. |
 
 ---
