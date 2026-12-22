@@ -133,7 +133,7 @@ require("rex-focus-visible-pane").setup({
 | `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接秒切（对齐 kitty）；设为 `false` 则 2 分屏也显示编号。 |
 | `focused_marker` | `string` | `"🟠"` | 当前焦点分屏的标题栏高亮图标。 |
 | `normal_marker` | `string` | `"🔵"` | 其他可见分屏的标题栏高亮图标。 |
-| `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。 |
+| `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。设为 `0` 可禁用自动超时，或设为更大的正数（如 `150`）以延长超时时间。 |
 
 ---
 
@@ -156,7 +156,7 @@ require("rex-focus-visible-pane").setup({
 ## 注意事项
 
 - **标题栏可见性**：编号展示在各分屏的标题栏（Pane Header）中，因此需要保持 Rex 分屏标题栏未全局隐藏。
-- **点击当前原本已聚焦的分屏**：如果激活编号后鼠标点击的仍是当前已聚焦的同一个分屏，Rex 服务端不会产生焦点变化事件；此时按 `Esc` / `Cmd+E` 可立即退出，或等待 `timeout` 自动恢复。
+- **点击当前原本已聚焦的分屏**：如果激活编号后鼠标点击的仍是当前已聚焦的同一个分屏，Rex 服务端不会产生焦点变化事件；此时按 `Esc`、`Ctrl+C` 或 `Cmd+E` 可立即退出，或等待 `timeout` 自动恢复（当 `timeout = 0` 时，请手动按 `Esc`、`Ctrl+C` 或 `Cmd+E` 退出）。
 
 ---
 

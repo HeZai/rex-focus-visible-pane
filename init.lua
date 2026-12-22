@@ -42,6 +42,17 @@ local pending_by_session = {}
 local token_seq = 0
 local cached_rex_bin = nil
 
+-- 规范化超时秒数：非数字或非有限数回退默认值，<= 0 统一为 0（禁用自动超时）。
+local function normalize_timeout(value)
+  if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
+    return DEFAULTS.timeout
+  end
+  if value <= 0 then
+    return 0
+  end
+  return value
+end
+
 -- 只合并已知配置，保留显式传入的 false（例如 skip_when_two）。
 local function merge_config(user_opts)
   if type(user_opts) ~= "table" then
@@ -55,6 +66,7 @@ local function merge_config(user_opts)
     end
     cfg[key] = value
   end
+  cfg.timeout = normalize_timeout(cfg.timeout)
   return cfg
 end
 
@@ -224,21 +236,43 @@ end
 check_view()
 ]]
 
+local function stop_watcher(watcher)
+  if not watcher then
+    return
+  end
+  pcall(function()
+    if watcher:running() then
+      watcher:kill("SIGTERM")
+    end
+  end)
+end
+
 local function start_watcher(session_id, snapshot)
   local rex_bin = resolve_rex_bin()
   if not rex_bin then
     return
   end
-  local max_for = math.max(2, math.floor(snapshot.timeout + 2)) .. "s"
-  return rex.exec.start(
-    { rex_bin, "do", "-s", session_id, "--for", max_for,
-      "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
-    { detach = true, stdout = false, stderr = false }
-  )
+  local cmd = { rex_bin, "do", "-s", session_id }
+  if snapshot.timeout > 0 then
+    local max_for = math.max(2, math.floor(snapshot.timeout + 2)) .. "s"
+    table.insert(cmd, "--for")
+    table.insert(cmd, max_for)
+  end
+  table.insert(cmd, "-e")
+  table.insert(cmd, WATCH_SCRIPT)
+  table.insert(cmd, "--args")
+  table.insert(cmd, rex.json.encode(snapshot))
+  return rex.exec.start(cmd, { detach = true, stdout = false, stderr = false })
 end
 
 -- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
 local function begin_selection(session_id, win, panes, revision, chars, cfg)
+  local prior = pending_by_session[session_id]
+  if prior then
+    stop_watcher(prior.watcher)
+    pending_by_session[session_id] = nil
+  end
+
   local labels, block_count = {}, 0
   for _, layer in ipairs(win.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
@@ -287,14 +321,7 @@ local function cleanup_session(session_id, st)
   end
 
   -- 监听进程也会发起取消。过早终止它会中断当前请求，导致部分标题未还原。
-  local watcher = st.watcher
-  if watcher then
-    pcall(function()
-      if watcher:running() then
-        watcher:kill("SIGTERM")
-      end
-    end)
-  end
+  stop_watcher(st.watcher)
 end
 
 function M.setup(user_opts)
