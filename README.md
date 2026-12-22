@@ -32,7 +32,10 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 - **Exact kitty `focus_visible_window` flow**
   - **1 visible pane**: no-op.
   - **2 visible panes**: toggles directly to the other pane instantaneously without entering selection mode.
-  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`).
+  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others), reveals headers automatically via `client.pane_header.reveal`, and lets you jump with a **single keypress** (`1`–`9`, `0`).
+- **Works with `always_show`, `on_hover`, and `hidden` pane headers**
+  - Automatically invokes `client.pane_header.reveal` when entering selection so numbered badges appear immediately even when Rex pane headers are set to `on_hover` or `hidden`.
+  - Optionally falls back to Rex's native `rex.ui.pick` title list (`picker_fallback = "on_error"` by default, or `"always"` to skip header badges completely) without editing Rex's pane header preference.
 - **Zero visual clutter & zero Rex config changes**
   - No floating windows or extra pane action bars.
   - No `rex.mode` usage (avoids Rex's delayed key-mode hints overlay).
@@ -49,7 +52,7 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 ## Requirements
 
 - [Rex](https://www.superlogical.com/rex) (tested on Rex for Mac `1.0.0` / Rex Server `1.0.1`, API revision `31`)
-- Pane headers visible in Rex (Rex's default setting)
+- Works out of the box with `always_show`, `on_hover`, and `hidden` pane header modes (via automatic `client.pane_header.reveal` and optional `rex.ui.pick` fallback)
 
 ---
 
@@ -123,6 +126,8 @@ require("rex-focus-visible-pane").setup({
   focused_marker = "🟠",
   normal_marker = "🔵",
   timeout = 15,
+  reveal_headers = true,
+  picker_fallback = "on_error",
 })
 ```
 
@@ -134,6 +139,8 @@ require("rex-focus-visible-pane").setup({
 | `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
 | `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |
 | `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. |
+| `reveal_headers` | `boolean` | `true` | Invoke Rex's `client.pane_header.reveal` action when entering numbered selection so badges appear in `on_hover` and `hidden` header modes. Set to `false` for legacy behavior. |
+| `picker_fallback` | `string` | `"on_error"` | Controls `rex.ui.pick` fallback: `"on_error"` restores labels and opens the picker if `client.pane_header.reveal` fails; `"always"` opens the picker directly without relabeling blocks or capturing digit keys; `"never"` disables picker fallback. |
 
 ---
 
@@ -155,7 +162,7 @@ To keep **zero external dependencies**, **zero Rex settings changes**, and **tru
 
 ## Notes & Limitations
 
-- **Pane Header visibility**: Because numbers are shown in each pane's header, this extension assumes pane headers are not globally set to `Hidden` in Rex.
+- **Pane header modes (`always_show`, `on_hover`, `hidden`)**: With `reveal_headers = true` (default), entering numbered selection calls `client.pane_header.reveal` so headers appear immediately without permanently changing Rex's `client.setting.interface.panes.headers` preference. If `client.pane_header.reveal` is unavailable in the current client context and `picker_fallback = "on_error"` (default), any temporary labels are restored and `rex.ui.pick` opens with visible panes in reading order. Users who prefer never showing headers can set `picker_fallback = "always"`.
 - **Clicking the already-focused pane**: Clicking a pane that *already* holds focus does not emit a focus-change event from Rex Server; press `Esc` / `Cmd+E` to dismiss immediately, or let it auto-restore after `timeout`.
 
 ---

@@ -11,4 +11,6 @@ require("rex-focus-visible-pane").setup()
 --   focused_marker = "🟠",      -- 当前焦点分屏标记
 --   normal_marker = "🔵",       -- 其他可见分屏标记
 --   timeout = 15,               -- 无操作自动退出并还原标题的超时秒数
+--   reveal_headers = true,      -- 编号选择时调用 client.pane_header.reveal，兼容 on_hover / hidden 标题栏
+--   picker_fallback = "on_error", -- 选择器回退策略："on_error"（默认）、"always"、"never"
 -- })

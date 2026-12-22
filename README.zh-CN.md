@@ -32,7 +32,10 @@
 - **对齐 kitty `focus_visible_window` 的切换逻辑**
   - **1 个可见分屏**：无操作。
   - **2 个可见分屏**：直接秒切到另一个分屏，不进入编号选择状态。
-  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在各可见分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`），按**单个数字键**（`1`–`9`、`0`）直接切焦点，无需按回车。
+  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在各可见分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`），并自动调用 `client.pane_header.reveal` 显示标题栏，按**单个数字键**（`1`–`9`、`0`）直接切焦点，无需按回车。
+- **兼容 `always_show`、`on_hover`、`hidden` 三种标题栏模式**
+  - 进入编号选择时默认调用 `client.pane_header.reveal`，即使 Rex 标题栏设为 `on_hover` 或 `hidden`，也能立刻看到分屏编号。
+  - 支持 `rex.ui.pick` 原生选择器回退（默认 `picker_fallback = "on_error"`，也可设为 `"always"` 直接列表选择），全程不修改 Rex 的全局标题栏偏好设置。
 - **零视觉干扰，不改任何 Rex 配置**
   - 不弹出浮动层，彻底没有浮窗顶部操作栏。
   - 不使用 `rex.mode`，不会触发 Rex 延迟 1 秒弹出的按键模式提示框。
@@ -49,7 +52,7 @@
 ## 环境要求
 
 - [Rex](https://www.superlogical.com/rex)（已在 Rex for Mac `1.0.0` / Rex Server `1.0.1`、控制 API revision `31` 实测通过）
-- 保持 Rex 默认的分屏标题栏显示（未在设置中将 Pane header behavior 设为 `Hidden`）
+- 开箱兼容 Rex 的 `always_show`、`on_hover`、`hidden` 标题栏模式（通过自动调用 `client.pane_header.reveal` 与可选 `rex.ui.pick` 回退）
 
 ---
 
@@ -123,6 +126,8 @@ require("rex-focus-visible-pane").setup({
   focused_marker = "🟠",
   normal_marker = "🔵",
   timeout = 15,
+  reveal_headers = true,
+  picker_fallback = "on_error",
 })
 ```
 
@@ -134,6 +139,8 @@ require("rex-focus-visible-pane").setup({
 | `focused_marker` | `string` | `"🟠"` | 当前焦点分屏的标题栏高亮图标。 |
 | `normal_marker` | `string` | `"🔵"` | 其他可见分屏的标题栏高亮图标。 |
 | `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。 |
+| `reveal_headers` | `boolean` | `true` | 进入编号选择时调用 Rex 内置的 `client.pane_header.reveal`，确保在 `on_hover` 和 `hidden` 标题栏模式下也能看到编号；设为 `false` 可恢复旧版行为。 |
+| `picker_fallback` | `string` | `"on_error"` | `rex.ui.pick` 回退策略：`"on_error"` 在 `client.pane_header.reveal` 失败时还原标题并打开选择器；`"always"` 直接打开选择器且不改写标题或捕获数字键；`"never"` 禁用回退。 |
 
 ---
 
@@ -155,7 +162,7 @@ require("rex-focus-visible-pane").setup({
 
 ## 注意事项
 
-- **标题栏可见性**：编号展示在各分屏的标题栏（Pane Header）中，因此需要保持 Rex 分屏标题栏未全局隐藏。
+- **标题栏模式（`always_show` / `on_hover` / `hidden`）**：默认开启 `reveal_headers = true`，进入编号选择时会调用 `client.pane_header.reveal` 临时显示标题栏，不会永久修改 Rex 的 `client.setting.interface.panes.headers` 偏好。若当前客户端上下文无法执行 `client.pane_header.reveal`，在默认的 `picker_fallback = "on_error"` 下会自动还原所有已修改的标题，并弹出按阅读顺序排列的 `rex.ui.pick` 列表；若完全不想显示标题栏，可直接配置 `picker_fallback = "always"`。
 - **点击当前原本已聚焦的分屏**：如果激活编号后鼠标点击的仍是当前已聚焦的同一个分屏，Rex 服务端不会产生焦点变化事件；此时按 `Esc` / `Cmd+E` 可立即退出，或等待 `timeout` 自动恢复。
 
 ---

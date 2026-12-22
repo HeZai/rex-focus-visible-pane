@@ -35,6 +35,16 @@ local DEFAULTS = {
   normal_marker = "🔵",
   -- 无操作超时自动退出秒数
   timeout = 15,
+  -- 进入编号选择时调用 client.pane_header.reveal，兼容 on_hover / hidden 标题栏模式
+  reveal_headers = true,
+  -- 选择器回退策略："on_error"（默认，reveal 失败时回退）、"always"（直接打开选择器）、"never"（不回退）
+  picker_fallback = "on_error",
+}
+
+local VALID_PICKER_FALLBACK = {
+  on_error = true,
+  always = true,
+  never = true,
 }
 
 -- 运行时会话状态缓存（按 session_id 隔离）
@@ -42,7 +52,7 @@ local pending_by_session = {}
 local token_seq = 0
 local cached_rex_bin = nil
 
--- 只合并已知配置，保留显式传入的 false（例如 skip_when_two）。
+-- 只合并已知配置，保留显式传入的 false（例如 skip_when_two、reveal_headers）。
 local function merge_config(user_opts)
   if type(user_opts) ~= "table" then
     return DEFAULTS
@@ -54,6 +64,9 @@ local function merge_config(user_opts)
       value = default
     end
     cfg[key] = value
+  end
+  if not VALID_PICKER_FALLBACK[cfg.picker_fallback] then
+    cfg.picker_fallback = DEFAULTS.picker_fallback
   end
   return cfg
 end
@@ -237,8 +250,8 @@ local function start_watcher(session_id, snapshot)
   )
 end
 
--- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
-local function begin_selection(session_id, win, panes, revision, chars, cfg)
+-- 读取当前窗口中所有分屏的原始标题，并统计分屏数供监听脚本核对。
+local function collect_block_labels(win)
   local labels, block_count = {}, 0
   for _, layer in ipairs(win.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
@@ -246,6 +259,82 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
       block_count = block_count + 1
     end
   end
+  return labels, block_count
+end
+
+-- 通过受保护调用触发 Rex 客户端临时显示分屏标题栏。
+local function reveal_pane_headers()
+  if type(rex.client) ~= "table" or type(rex.client.queue) ~= "function" then
+    return false, "rex.client.queue unavailable"
+  end
+  local ok, res, err = pcall(rex.client.queue, "client.pane_header.reveal")
+  if not ok then
+    return false, res
+  end
+  if res == false or (res == nil and err ~= nil) then
+    return false, err or "client.pane_header.reveal failed"
+  end
+  return true
+end
+
+-- 无损还原临时改写过的分屏标题。
+local function restore_labels(session_id, targets)
+  for _, target in pairs(targets) do
+    rex.session.set_block_label{
+      session_id = session_id,
+      block_id = target.block_id,
+      label = target.label,
+    }
+  end
+end
+
+-- 回退到 Rex 原生选择器（按阅读顺序列出可见分屏，不修改标题也不占用单键捕获）。
+local function open_pane_picker(session_id, win, panes, cfg, labels)
+  if type(rex.ui) ~= "table" or type(rex.ui.pick) ~= "function" then
+    return
+  end
+  if not labels then
+    labels = collect_block_labels(win)
+  end
+
+  local items = {}
+  for i, pane in ipairs(panes) do
+    local id = pane.block_id
+    local marker = id == win.focused_block_id and cfg.focused_marker or cfg.normal_marker
+    local label = labels[id] or ""
+    if label:match("^%s*$") then
+      label = "Pane " .. i
+    end
+    table.insert(items, {
+      id = id,
+      title = string.format("%d. %s %s", i, marker, label),
+    })
+  end
+
+  local opts = {
+    title = "Focus Visible Pane",
+    placeholder = "Select a visible pane...",
+    items = items,
+  }
+  if type(cfg.timeout) == "number" and cfg.timeout > 0 then
+    opts.timeout = math.min(cfg.timeout, 3600)
+  end
+
+  local ok, chosen = pcall(rex.ui.pick, opts)
+  if not ok or type(chosen) ~= "string" or chosen == "" then
+    return
+  end
+
+  local focus_args = { block_id = chosen }
+  if session_id then
+    focus_args.session_id = session_id
+  end
+  rex.session.focus_block(focus_args)
+end
+
+-- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
+local function begin_selection(session_id, win, panes, revision, chars, cfg)
+  local labels, block_count = collect_block_labels(win)
 
   local targets = {}
   for i = 1, math.min(#panes, #chars) do
@@ -258,6 +347,15 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
     }
     if res and res.revision then
       revision = math.max(revision, res.revision)
+    end
+  end
+
+  if cfg.reveal_headers then
+    local revealed = reveal_pane_headers()
+    if not revealed and cfg.picker_fallback == "on_error" then
+      restore_labels(session_id, targets)
+      open_pane_picker(session_id, win, panes, cfg, labels)
+      return
     end
   end
 
@@ -278,13 +376,7 @@ end
 
 local function cleanup_session(session_id, st)
   pending_by_session[session_id] = nil
-  for _, target in pairs(st.targets) do
-    rex.session.set_block_label{
-      session_id = session_id,
-      block_id = target.block_id,
-      label = target.label,
-    }
-  end
+  restore_labels(session_id, st.targets)
 
   -- 监听进程也会发起取消。过早终止它会中断当前请求，导致部分标题未还原。
   local watcher = st.watcher
@@ -352,6 +444,8 @@ function M.setup(user_opts)
       if cfg.skip_when_two and #panes == 2 then
         local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
         rex.session.focus_block{ block_id = other.block_id }
+      elseif cfg.picker_fallback == "always" then
+        open_pane_picker(session_id, win, panes, cfg)
       elseif session_id then
         begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg)
       end
@@ -385,24 +479,27 @@ function M.setup(user_opts)
     rex.bind(cfg.key, "focus_visible_pane")
   end
 
-  -- 绑定候选单键拦截函数（未激活选择时 return false 直接透传给终端）
-  for _, ch in ipairs(char_list) do
-    local lower = ch:lower()
-    local pick_fn = function(ctx)
-      return handle_pick_key(ctx, ch)
+  -- 仅在启用标题栏单键选择时注册单键与取消键拦截（picker_fallback = "always" 不捕获单键）
+  if cfg.picker_fallback ~= "always" then
+    -- 绑定候选单键拦截函数（未激活选择时 return false 直接透传给终端）
+    for _, ch in ipairs(char_list) do
+      local lower = ch:lower()
+      local pick_fn = function(ctx)
+        return handle_pick_key(ctx, ch)
+      end
+      rex.bind(lower, pick_fn)
+      if lower ~= ch then
+        rex.bind("shift+" .. lower, pick_fn)
+      end
     end
-    rex.bind(lower, pick_fn)
-    if lower ~= ch then
-      rex.bind("shift+" .. lower, pick_fn)
-    end
-  end
 
-  -- 绑定取消键拦截函数（未激活选择时 return false 直接透传给终端，不影响 Vim Esc / Ctrl+C）
-  local cancel_fn = function(ctx)
-    return handle_pick_key(ctx, nil)
+    -- 绑定取消键拦截函数（未激活选择时 return false 直接透传给终端，不影响 Vim Esc / Ctrl+C）
+    local cancel_fn = function(ctx)
+      return handle_pick_key(ctx, nil)
+    end
+    rex.bind("escape", cancel_fn)
+    rex.bind("ctrl+c", cancel_fn)
   end
-  rex.bind("escape", cancel_fn)
-  rex.bind("ctrl+c", cancel_fn)
 
   return M
 end
