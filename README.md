@@ -32,7 +32,7 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 - **Exact kitty `focus_visible_window` flow**
   - **1 visible pane**: no-op.
   - **2 visible panes**: toggles directly to the other pane instantaneously without entering selection mode.
-  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`).
+  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`). Any visible panes beyond the configured `characters` pool display a muted overflow badge (`⚪ [+]`, or `🟠 ⚪ [+]` when focused) and restore their original titles on exit.
 - **Zero visual clutter & zero Rex config changes**
   - No floating windows or extra pane action bars.
   - No `rex.mode` usage (avoids Rex's delayed key-mode hints overlay).
@@ -122,6 +122,7 @@ require("rex-focus-visible-pane").setup({
   skip_when_two = true,
   focused_marker = "🟠",
   normal_marker = "🔵",
+  overflow_marker = "⚪",
   timeout = 15,
 })
 ```
@@ -133,6 +134,7 @@ require("rex-focus-visible-pane").setup({
 | `skip_when_two` | `boolean` | `true` | Immediately switch to the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
 | `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
 | `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |
+| `overflow_marker` | `string` | `"⚪"` | Muted indicator prefix shown alongside `[+]` on visible panes beyond the `characters` pool (when focused, prefixed with `focused_marker`, e.g. `🟠 ⚪ [+]`). |
 | `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. |
 
 ---
@@ -156,6 +158,7 @@ To keep **zero external dependencies**, **zero Rex settings changes**, and **tru
 ## Notes & Limitations
 
 - **Pane Header visibility**: Because numbers are shown in each pane's header, this extension assumes pane headers are not globally set to `Hidden` in Rex.
+- **Overflow panes (> 10 visible panes by default)**: Visible panes beyond the length of `characters` (10 digits by default) are labeled with a muted overflow badge (`⚪ [+]`, or `🟠 ⚪ [+]` if focused) instead of a hint key, and their original headers are restored when selection exits. Overflow panes are not single-key selectable; to assign single-key hints to more than 10 panes, extend `characters` in `setup({...})` (for example, `characters = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`).
 - **Clicking the already-focused pane**: Clicking a pane that *already* holds focus does not emit a focus-change event from Rex Server; press `Esc` / `Cmd+E` to dismiss immediately, or let it auto-restore after `timeout`.
 
 ---

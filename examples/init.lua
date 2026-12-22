@@ -10,5 +10,6 @@ require("rex-focus-visible-pane").setup()
 --   skip_when_two = true,       -- 仅 2 个可见分屏时直接切换，不显示编号（对齐 kitty）
 --   focused_marker = "🟠",      -- 当前焦点分屏标记
 --   normal_marker = "🔵",       -- 其他可见分屏标记
+--   overflow_marker = "⚪",     -- 超出候选键上限的分屏标记
 --   timeout = 15,               -- 无操作自动退出并还原标题的超时秒数
 -- })

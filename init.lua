@@ -33,6 +33,8 @@ local DEFAULTS = {
   -- 焦点分屏与非焦点分屏的颜色标识
   focused_marker = "🟠",
   normal_marker = "🔵",
+  -- 超出候选字符数量上限的分屏标记
+  overflow_marker = "⚪",
   -- 无操作超时自动退出秒数
   timeout = 15,
 }
@@ -176,6 +178,21 @@ local function format_badge_label(ch, orig_label, is_focused, cfg)
   return string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
 end
 
+-- 生成超出候选键上限的静音提示标题（限制在 Rex 128 字符上限内）
+local function format_overflow_label(orig_label, is_focused, cfg)
+  local parts = {}
+  if is_focused and cfg.focused_marker ~= "" then
+    table.insert(parts, cfg.focused_marker)
+  end
+  if cfg.overflow_marker ~= "" then
+    table.insert(parts, cfg.overflow_marker)
+  end
+  table.insert(parts, "[+]")
+  local prefix = table.concat(parts, " ")
+  local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
+  return (prefix .. suffix):sub(1, 120)
+end
+
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
 local WATCH_SCRIPT = [[
 local start = rex.args
@@ -248,13 +265,24 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
   end
 
   local targets = {}
-  for i = 1, math.min(#panes, #chars) do
-    local id, ch = panes[i].block_id, chars[i]
+  local restore_labels = {}
+  local numbered_count = math.min(#panes, #chars)
+  for i = 1, #panes do
+    local id = panes[i].block_id
     local label = labels[id] or ""
-    targets[ch] = { block_id = id, label = label }
+    local is_focused = id == win.focused_block_id
+    local new_label
+    if i <= numbered_count then
+      local ch = chars[i]
+      targets[ch] = { block_id = id, label = label }
+      new_label = format_badge_label(ch, label, is_focused, cfg)
+    else
+      new_label = format_overflow_label(label, is_focused, cfg)
+    end
+    table.insert(restore_labels, { block_id = id, label = label })
     local res = rex.session.set_block_label{
       block_id = id,
-      label = format_badge_label(ch, label, id == win.focused_block_id, cfg),
+      label = new_label,
     }
     if res and res.revision then
       revision = math.max(revision, res.revision)
@@ -263,7 +291,12 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
 
   token_seq = token_seq + 1
   local now = os.time()
-  local st = { started_at = now, token = now .. "-" .. token_seq, targets = targets }
+  local st = {
+    started_at = now,
+    token = now .. "-" .. token_seq,
+    targets = targets,
+    restore_labels = restore_labels,
+  }
   pending_by_session[session_id] = st
   st.watcher = start_watcher(session_id, {
     revision = revision,
@@ -278,11 +311,11 @@ end
 
 local function cleanup_session(session_id, st)
   pending_by_session[session_id] = nil
-  for _, target in pairs(st.targets) do
+  for _, item in ipairs(st.restore_labels or {}) do
     rex.session.set_block_label{
       session_id = session_id,
-      block_id = target.block_id,
-      label = target.label,
+      block_id = item.block_id,
+      label = item.label,
     }
   end
 
