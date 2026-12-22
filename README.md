@@ -32,7 +32,7 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 - **Exact kitty `focus_visible_window` flow**
   - **1 visible pane**: no-op.
   - **2 visible panes**: toggles directly to the other pane instantaneously without entering selection mode.
-  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`).
+  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`). When the number of visible panes exceeds `characters` (more than 10 by default), it automatically falls back to `rex.ui.pick` listing all visible panes in reading order.
 - **Zero visual clutter & zero Rex config changes**
   - No floating windows or extra pane action bars.
   - No `rex.mode` usage (avoids Rex's delayed key-mode hints overlay).
@@ -129,7 +129,7 @@ require("rex-focus-visible-pane").setup({
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `key` | `string` | `"cmd+e"` | Shortcut to trigger visible pane switching. Set to `""` to bind manually via `rex.bind`. |
-| `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints. Extend with letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) if you regularly open 10+ splits in one tab. |
+| `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints. When visible panes exceed `#characters` (more than 10 by default, or any 3+ panes if set to `""`), selection automatically falls back to `rex.ui.pick` listing all visible panes in reading order without modifying pane headers. Extend with letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) if you prefer single-key switching for 10+ splits. |
 | `skip_when_two` | `boolean` | `true` | Immediately switch to the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
 | `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
 | `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |

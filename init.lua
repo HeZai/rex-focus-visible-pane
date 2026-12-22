@@ -176,6 +176,26 @@ local function format_badge_label(ch, orig_label, is_focused, cfg)
   return string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
 end
 
+-- 生成 rex.ui.pick 列表项标题（含阅读顺序编号、焦点标记、原标题或 block_id、浮动标识）
+local function format_picker_title(index, pane, orig_label, is_focused, cfg)
+  local marker = is_focused and cfg.focused_marker or cfg.normal_marker
+  local display_label = (orig_label and orig_label ~= "") and orig_label or tostring(pane.block_id)
+  local floating_tag = pane.floating and " [floating]" or ""
+  return string.format("%s %d. %s%s", marker, index, display_label, floating_tag)
+end
+
+-- 读取当前窗口各分屏标题并统计总分屏数
+local function collect_block_labels(win)
+  local labels, block_count = {}, 0
+  for _, layer in ipairs(win.layers or {}) do
+    for _, block in ipairs(layer.blocks or {}) do
+      labels[block.block_id] = block.label or ""
+      block_count = block_count + 1
+    end
+  end
+  return labels, block_count
+end
+
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
 local WATCH_SCRIPT = [[
 local start = rex.args
@@ -237,15 +257,34 @@ local function start_watcher(session_id, snapshot)
   )
 end
 
+-- 当可见分屏数超过候选字符池时，直接回退到 Rex 内置 rex.ui.pick 列表选择，不改写标题栏也不启动监听进程。
+local function pick_visible_pane(session_id, win, panes, cfg)
+  local labels = collect_block_labels(win)
+  local items = {}
+  local by_id = {}
+  for i, pane in ipairs(panes) do
+    local id = tostring(pane.block_id)
+    by_id[id] = pane.block_id
+    items[i] = {
+      id = id,
+      title = format_picker_title(i, pane, labels[pane.block_id], pane.block_id == win.focused_block_id, cfg),
+    }
+  end
+
+  local chosen = rex.ui.pick({
+    title = "Focus Visible Pane",
+    placeholder = "Filter by pane number or title...",
+    items = items,
+  })
+  local target_block_id = chosen and by_id[chosen]
+  if target_block_id then
+    rex.session.focus_block{ session_id = session_id, block_id = target_block_id }
+  end
+end
+
 -- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
 local function begin_selection(session_id, win, panes, revision, chars, cfg)
-  local labels, block_count = {}, 0
-  for _, layer in ipairs(win.layers or {}) do
-    for _, block in ipairs(layer.blocks or {}) do
-      labels[block.block_id] = block.label or ""
-      block_count = block_count + 1
-    end
-  end
+  local labels, block_count = collect_block_labels(win)
 
   local targets = {}
   for i = 1, math.min(#panes, #chars) do
@@ -352,6 +391,8 @@ function M.setup(user_opts)
       if cfg.skip_when_two and #panes == 2 then
         local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
         rex.session.focus_block{ block_id = other.block_id }
+      elseif #panes > #char_list then
+        pick_visible_pane(session_id, win, panes, cfg)
       elseif session_id then
         begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg)
       end
