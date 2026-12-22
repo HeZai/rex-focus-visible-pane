@@ -55,15 +55,40 @@
 
 ## 安装步骤
 
-### 方式一：Git Clone 安装（推荐）
+### 方式一：固定版本 GitHub Release 安装（推荐）
 
-1. 将仓库克隆到 Rex 配置目录：
+从 [GitHub Releases](https://github.com/HeZai/rex-focus-visible-pane/releases) 下载带版本号的归档包与校验文件，验证完整性后解压到 Rex 配置目录：
+
+1. 下载发布归档包和 `SHA256SUMS`（将 `v1.0.0` 替换为目标发布标签）：
 
    ```sh
-   git clone https://github.com/HeZai/rex-focus-visible-pane.git ~/.config/rex/rex-focus-visible-pane
+   VERSION=v1.0.0
+   BASE_URL="https://github.com/HeZai/rex-focus-visible-pane/releases/download/${VERSION}"
+   curl -fsSLO "${BASE_URL}/rex-focus-visible-pane-${VERSION}.tar.gz"
+   curl -fsSLO "${BASE_URL}/SHA256SUMS"
    ```
 
-2. 在 `~/.config/rex/init.lua` 中引入并初始化扩展：
+2. 使用 `SHA256SUMS` 和/或 GitHub 构建来源证明（Build Provenance Attestation）校验文件完整性：
+
+   ```sh
+   # 校验 SHA-256（macOS 可使用：shasum -a 256 -c --ignore-missing SHA256SUMS）
+   sha256sum -c --ignore-missing SHA256SUMS
+
+   # 可选：使用 GitHub CLI 验证 SLSA 构建来源证明
+   gh attestation verify "rex-focus-visible-pane-${VERSION}.tar.gz" \
+     --repo HeZai/rex-focus-visible-pane
+   ```
+
+   > 如果同时下载了 `rex-focus-visible-pane-${VERSION}.tar.gz`、`focus_visible_pane.lua` 与 `SHA256SUMS`，可直接执行 `sha256sum -c SHA256SUMS` 一次性校验全部资产。
+
+3. 解压到 `~/.config/rex/rex-focus-visible-pane`：
+
+   ```sh
+   mkdir -p ~/.config/rex/rex-focus-visible-pane
+   tar -xzf "rex-focus-visible-pane-${VERSION}.tar.gz" --strip-components=1 -C ~/.config/rex/rex-focus-visible-pane
+   ```
+
+4. 在 `~/.config/rex/init.lua` 中引入并初始化扩展：
 
    ```lua
    require("rex-focus-visible-pane").setup({
@@ -73,15 +98,33 @@
 
    > 完整配置示例可参考 [`examples/init.lua`](./examples/init.lua)。
 
-3. 校验并热重载 Rex 配置：
+5. 校验并热重载 Rex 配置：
 
    ```sh
    rex config check && rex config reload
    ```
 
-### 方式二：单文件安装
+### 方式二：单文件 Release 安装
 
-将仓库根目录的 [`init.lua`](./init.lua) 复制为 `~/.config/rex/focus_visible_pane.lua`，然后在 `~/.config/rex/init.lua` 中加入：
+直接下载发布资产中的单文件 `focus_visible_pane.lua`，校验后再安装到 Rex 配置目录：
+
+```sh
+VERSION=v1.0.0
+BASE_URL="https://github.com/HeZai/rex-focus-visible-pane/releases/download/${VERSION}"
+curl -fsSLO "${BASE_URL}/focus_visible_pane.lua"
+curl -fsSLO "${BASE_URL}/SHA256SUMS"
+
+# 校验 SHA-256（macOS 可使用：shasum -a 256 -c --ignore-missing SHA256SUMS）
+sha256sum -c --ignore-missing SHA256SUMS
+
+# 可选：使用 GitHub CLI 验证 SLSA 构建来源证明
+gh attestation verify focus_visible_pane.lua --repo HeZai/rex-focus-visible-pane
+
+mkdir -p ~/.config/rex
+cp focus_visible_pane.lua ~/.config/rex/focus_visible_pane.lua
+```
+
+然后在 `~/.config/rex/init.lua` 中加入：
 
 ```lua
 require("focus_visible_pane").setup()
@@ -89,11 +132,26 @@ require("focus_visible_pane").setup()
 
 执行 `rex config check && rex config reload` 即可生效。
 
-### 更新扩展（方式一）
+### 方式三：Git Clone 安装（固定标签或开发跟踪）
+
+克隆指定发布标签（或省略 `--branch` 以跟踪 `main` 分支）：
 
 ```sh
-git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
+git clone --branch v1.0.0 https://github.com/HeZai/rex-focus-visible-pane.git ~/.config/rex/rex-focus-visible-pane
 ```
+
+随后在 `~/.config/rex/init.lua` 中添加 `require("rex-focus-visible-pane").setup({ key = "cmd+e" })`，并执行 `rex config check && rex config reload`。
+
+### 更新扩展
+
+- **GitHub Release（方式一 / 方式二）**：将 `VERSION` 更新为新版本标签，重新执行下载、校验与解压/安装步骤，然后运行 `rex config check && rex config reload`。
+- **Git Clone（方式三）**：
+
+  ```sh
+  git -C ~/.config/rex/rex-focus-visible-pane fetch --tags
+  git -C ~/.config/rex/rex-focus-visible-pane checkout v1.0.0
+  rex config reload
+  ```
 
 ---
 

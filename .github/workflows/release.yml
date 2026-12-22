@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Update policy: Official GitHub Actions (actions/*) are pinned to verified
+# major tags and updated deliberately after reviewing release notes.
+jobs:
+  release:
+    name: Build, Attest, and Publish Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag format
+        run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "Error: invalid release tag '${RELEASE_TAG}'. Expected semantic version format like v1.0.0 or v1.0.0-rc.1." >&2
+            exit 1
+          fi
+
+      - name: Build deterministic release assets and checksums
+        run: |
+          set -euo pipefail
+
+          archive_dir="rex-focus-visible-pane-${RELEASE_TAG}"
+          archive_name="${archive_dir}.tar.gz"
+          work_dir="$(mktemp -d)"
+          trap 'rm -rf "${work_dir}"' EXIT
+
+          stage_dir="${work_dir}/${archive_dir}"
+          mkdir -p "${stage_dir}/examples" dist
+
+          cp init.lua LICENSE README.md README.zh-CN.md "${stage_dir}/"
+          cp examples/init.lua "${stage_dir}/examples/init.lua"
+
+          chmod 0755 "${stage_dir}" "${stage_dir}/examples"
+          chmod 0644 \
+            "${stage_dir}/init.lua" \
+            "${stage_dir}/LICENSE" \
+            "${stage_dir}/README.md" \
+            "${stage_dir}/README.zh-CN.md" \
+            "${stage_dir}/examples/init.lua"
+
+          source_date_epoch="$(git log -1 --format=%ct)"
+
+          tar \
+            --sort=name \
+            --mtime="@${source_date_epoch}" \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            --format=gnu \
+            -C "${work_dir}" \
+            -cf - "${archive_dir}" \
+            | gzip -n > "dist/${archive_name}"
+
+          cp init.lua "dist/focus_visible_pane.lua"
+
+          (
+            cd dist
+            sha256sum "${archive_name}" "focus_visible_pane.lua" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/rex-focus-visible-pane-*.tar.gz
+            dist/focus_visible_pane.lua
+            dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          archive_name="rex-focus-visible-pane-${RELEASE_TAG}.tar.gz"
+          extra_args=()
+          if [[ "${RELEASE_TAG}" == *-* ]]; then
+            extra_args+=(--prerelease)
+          fi
+
+          gh release create "${RELEASE_TAG}" \
+            "dist/${archive_name}" \
+            "dist/focus_visible_pane.lua" \
+            "dist/SHA256SUMS" \
+            --title "${RELEASE_TAG}" \
+            --generate-notes \
+            --verify-tag \
+            "${extra_args[@]}"

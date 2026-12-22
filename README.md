@@ -55,15 +55,40 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 
 ## Installation
 
-### Option 1: Git Clone (Recommended)
+### Option 1: Pinned GitHub Release (Recommended)
 
-1. Clone this repository into your Rex configuration directory:
+Download a versioned release archive and checksum file from [GitHub Releases](https://github.com/HeZai/rex-focus-visible-pane/releases), verify integrity, and extract it into your Rex configuration directory:
+
+1. Download the release archive and `SHA256SUMS` (replace `v1.0.0` with the desired release tag):
 
    ```sh
-   git clone https://github.com/HeZai/rex-focus-visible-pane.git ~/.config/rex/rex-focus-visible-pane
+   VERSION=v1.0.0
+   BASE_URL="https://github.com/HeZai/rex-focus-visible-pane/releases/download/${VERSION}"
+   curl -fsSLO "${BASE_URL}/rex-focus-visible-pane-${VERSION}.tar.gz"
+   curl -fsSLO "${BASE_URL}/SHA256SUMS"
    ```
 
-2. Load the extension in `~/.config/rex/init.lua`:
+2. Verify the download using `SHA256SUMS` and/or GitHub build provenance attestations:
+
+   ```sh
+   # Verify SHA-256 checksum (on macOS, use: shasum -a 256 -c --ignore-missing SHA256SUMS)
+   sha256sum -c --ignore-missing SHA256SUMS
+
+   # Optional: verify SLSA build provenance with GitHub CLI
+   gh attestation verify "rex-focus-visible-pane-${VERSION}.tar.gz" \
+     --repo HeZai/rex-focus-visible-pane
+   ```
+
+   > If you download both `rex-focus-visible-pane-${VERSION}.tar.gz` and `focus_visible_pane.lua` alongside `SHA256SUMS`, you can verify all assets together with `sha256sum -c SHA256SUMS`.
+
+3. Extract into `~/.config/rex/rex-focus-visible-pane`:
+
+   ```sh
+   mkdir -p ~/.config/rex/rex-focus-visible-pane
+   tar -xzf "rex-focus-visible-pane-${VERSION}.tar.gz" --strip-components=1 -C ~/.config/rex/rex-focus-visible-pane
+   ```
+
+4. Load the extension in `~/.config/rex/init.lua`:
 
    ```lua
    require("rex-focus-visible-pane").setup({
@@ -73,15 +98,33 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 
    > See [`examples/init.lua`](./examples/init.lua) for a full configuration template.
 
-3. Validate and reload your Rex configuration:
+5. Validate and reload your Rex configuration:
 
    ```sh
    rex config check && rex config reload
    ```
 
-### Option 2: Single-File Install
+### Option 2: Single-File Release Install
 
-Copy [`init.lua`](./init.lua) to `~/.config/rex/focus_visible_pane.lua`, then add this line to `~/.config/rex/init.lua`:
+Download the standalone `focus_visible_pane.lua` release asset and verify it before installing:
+
+```sh
+VERSION=v1.0.0
+BASE_URL="https://github.com/HeZai/rex-focus-visible-pane/releases/download/${VERSION}"
+curl -fsSLO "${BASE_URL}/focus_visible_pane.lua"
+curl -fsSLO "${BASE_URL}/SHA256SUMS"
+
+# Verify checksum (on macOS, use: shasum -a 256 -c --ignore-missing SHA256SUMS)
+sha256sum -c --ignore-missing SHA256SUMS
+
+# Optional: verify SLSA build provenance with GitHub CLI
+gh attestation verify focus_visible_pane.lua --repo HeZai/rex-focus-visible-pane
+
+mkdir -p ~/.config/rex
+cp focus_visible_pane.lua ~/.config/rex/focus_visible_pane.lua
+```
+
+Then add this line to `~/.config/rex/init.lua`:
 
 ```lua
 require("focus_visible_pane").setup()
@@ -89,11 +132,26 @@ require("focus_visible_pane").setup()
 
 Run `rex config check && rex config reload` to apply.
 
-### Upgrading (Option 1)
+### Option 3: Git Clone (Pinned Tag or Development)
+
+Clone a pinned release tag (or omit `--branch` to track `main` for development):
 
 ```sh
-git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
+git clone --branch v1.0.0 https://github.com/HeZai/rex-focus-visible-pane.git ~/.config/rex/rex-focus-visible-pane
 ```
+
+Then load `require("rex-focus-visible-pane").setup({ key = "cmd+e" })` in `~/.config/rex/init.lua` and run `rex config check && rex config reload`.
+
+### Upgrading
+
+- **GitHub Release (Option 1 / 2)**: Repeat the download, verification, and extract/install steps with the new `VERSION` tag, then run `rex config check && rex config reload`.
+- **Git Clone (Option 3)**:
+
+  ```sh
+  git -C ~/.config/rex/rex-focus-visible-pane fetch --tags
+  git -C ~/.config/rex/rex-focus-visible-pane checkout v1.0.0
+  rex config reload
+  ```
 
 ---
 
