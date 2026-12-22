@@ -42,10 +42,36 @@ local pending_by_session = {}
 local token_seq = 0
 local cached_rex_bin = nil
 
--- 只合并已知配置，保留显式传入的 false（例如 skip_when_two）。
+-- 校验并合并用户配置，保留显式传入的 false（例如 skip_when_two）。
 local function merge_config(user_opts)
-  if type(user_opts) ~= "table" then
+  if user_opts == nil then
     return DEFAULTS
+  end
+  if type(user_opts) ~= "table" then
+    error("rex-focus-visible-pane: setup options must be a table, got " .. type(user_opts), 0)
+  end
+  for key, value in pairs(user_opts) do
+    local default = DEFAULTS[key]
+    if default == nil then
+      error("rex-focus-visible-pane: unknown setup option '" .. tostring(key) .. "'", 0)
+    end
+    local expected_type = type(default)
+    if type(value) ~= expected_type then
+      error(
+        string.format(
+          "rex-focus-visible-pane: setup option '%s' must be a %s, got %s",
+          tostring(key),
+          expected_type,
+          type(value)
+        ),
+        0
+      )
+    end
+    if key == "timeout" then
+      if value ~= value or value == math.huge or value == -math.huge or value < 0 then
+        error("rex-focus-visible-pane: setup option 'timeout' must be a finite number >= 0", 0)
+      end
+    end
   end
   local cfg = {}
   for key, default in pairs(DEFAULTS) do
@@ -58,11 +84,20 @@ local function merge_config(user_opts)
   return cfg
 end
 
--- 将字符集拆分为去重后的大写单字符列表
+-- 将字符集拆分为去重后的大写 ASCII 字母/数字列表
 local function parse_characters(chars)
+  if chars == "" then
+    error("rex-focus-visible-pane: setup option 'characters' must not be empty", 0)
+  end
   local list = {}
   local seen = {}
   for ch in chars:upper():gmatch(".") do
+    if not ch:match("^[A-Z0-9]$") then
+      error(
+        "rex-focus-visible-pane: setup option 'characters' must contain only ASCII letters (A-Z) and digits (0-9)",
+        0
+      )
+    end
     if not seen[ch] then
       seen[ch] = true
       table.insert(list, ch)
