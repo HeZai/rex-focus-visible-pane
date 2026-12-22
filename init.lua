@@ -168,12 +168,46 @@ local function visible_panes(win)
   return panes
 end
 
+local ELLIPSIS = "…"
+
+-- 按 UTF-8 字符边界安全截断字符串，避免在多字节字符中间切断产生乱码
+local function truncate_utf8(text, max_bytes)
+  if max_bytes <= 0 then
+    return ""
+  end
+  if #text <= max_bytes then
+    return text
+  end
+
+  local limit = max_bytes
+  local suffix = ""
+  if max_bytes > #ELLIPSIS then
+    limit = max_bytes - #ELLIPSIS
+    suffix = ELLIPSIS
+  end
+
+  local cut = limit
+  local next_byte = text:byte(cut + 1)
+  if next_byte and next_byte >= 0x80 and next_byte <= 0xBF then
+    while cut > 0 do
+      local b = text:byte(cut)
+      cut = cut - 1
+      if b < 0x80 or b >= 0xC0 then
+        break
+      end
+    end
+  end
+
+  return text:sub(1, cut) .. suffix
+end
+
 -- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
 local function format_badge_label(ch, orig_label, is_focused, cfg)
   local marker = is_focused and cfg.focused_marker or cfg.normal_marker
   local badge = KEYCAP[ch] or ("【" .. ch .. "】")
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
-  return string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
+  local label = string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix)
+  return truncate_utf8(label, 120)
 end
 
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
