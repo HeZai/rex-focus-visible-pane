@@ -32,7 +32,7 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 - **Exact kitty `focus_visible_window` flow**
   - **1 visible pane**: no-op.
   - **2 visible panes**: toggles directly to the other pane instantaneously without entering selection mode.
-  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`).
+  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with concise text badges (e.g. `[1*]` for the currently focused pane, `[2]` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`).
 - **Zero visual clutter & zero Rex config changes**
   - No floating windows or extra pane action bars.
   - No `rex.mode` usage (avoids Rex's delayed key-mode hints overlay).
@@ -120,8 +120,8 @@ require("rex-focus-visible-pane").setup({
   key = "cmd+e",
   characters = "1234567890",
   skip_when_two = true,
-  focused_marker = "🟠",
-  normal_marker = "🔵",
+  focused_marker = "*",
+  normal_marker = "",
   timeout = 15,
 })
 ```
@@ -131,8 +131,8 @@ require("rex-focus-visible-pane").setup({
 | `key` | `string` | `"cmd+e"` | Shortcut to trigger visible pane switching. Set to `""` to bind manually via `rex.bind`. |
 | `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints. Extend with letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) if you regularly open 10+ splits in one tab. |
 | `skip_when_two` | `boolean` | `true` | Immediately switch to the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
-| `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
-| `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |
+| `focused_marker` | `string` | `"*"` | Indicator appended inside the badge for the currently focused pane (omitted when empty; custom markers such as `"🟠"` are supported). |
+| `normal_marker` | `string` | `""` | Indicator appended inside the badge for all other visible panes (omitted when empty; custom markers such as `"🔵"` are supported). |
 | `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. |
 
 ---
@@ -147,7 +147,7 @@ Rex's Lua API provides two built-in UI surfaces (`rex.ui.pick` in the Command Pa
 
 To keep **zero external dependencies**, **zero Rex settings changes**, and **true single-key switching**, `rex-focus-visible-pane` combines:
 
-1. **Lossless temporary pane relabeling** (`rex.session.set_block_label`) with high-contrast emoji & bracketed numbers (`🟠 1️⃣ 【 1 】 ━━━`).
+1. **Lossless temporary pane relabeling** (`rex.session.set_block_label`) with concise bracketed numbers (`[1*] Title`, `[2] Title`) and UTF-8 safe truncation.
 2. **Function key bindings** (`rex.bind(key, fn)`) that intercept digits only while selection is active and immediately return `false` otherwise.
 3. **On-demand short-lived event watcher** (`rex.exec.start` → `rex do`) spawned only while selection is active and terminated immediately on pick/cancel/timeout — detecting manual mouse pane clicks, directional focus changes, tab switches, layout edits, and timeout cleanly with no background daemon left running.
 

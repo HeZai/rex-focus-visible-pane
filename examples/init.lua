@@ -8,7 +8,7 @@ require("rex-focus-visible-pane").setup()
 --   key = "cmd+e",              -- 触发快捷键
 --   characters = "1234567890",  -- 候选单键字符集（支持最多 10 个分屏，也可扩展为字母）
 --   skip_when_two = true,       -- 仅 2 个可见分屏时直接切换，不显示编号（对齐 kitty）
---   focused_marker = "🟠",      -- 当前焦点分屏标记
---   normal_marker = "🔵",       -- 其他可见分屏标记
+--   focused_marker = "*",       -- 当前焦点分屏标记（为空时不显示）
+--   normal_marker = "",         -- 其他可见分屏标记（为空时不显示）
 --   timeout = 15,               -- 无操作自动退出并还原标题的超时秒数
 -- })

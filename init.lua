@@ -3,26 +3,12 @@
 -- 行为：
 --   1. 仅 1 个可见分屏：无操作
 --   2. 仅 2 个可见分屏：直接秒切到另一个可见分屏（对齐 kitty 默认行为）
---   3. 3 个及以上可见分屏：临时将每个可见分屏标题栏改写为高醒目彩色编号（如 🟠 1️⃣ 【 1 】），
+--   3. 3 个及以上可见分屏：临时将每个可见分屏标题栏改写为简洁编号（如 [1*] Title / [2] Title），
 --      通过轻量单键拦截函数（默认 1~9、0，以及 Esc / Ctrl+C 取消）实现单键直达；
 --      同时按需拉起短生命周期事件监听：手动点击其他分屏、方向键切焦点、切 Tab、
 --      布局变更或超时均自动退出选择模式并无损还原所有分屏原标题。
 
 local M = {}
-
--- 数字键帽图标（1~9, 0），在浅色与深色主题标题栏下均有高辨识度
-local KEYCAP = {
-  ["1"] = "1️⃣",
-  ["2"] = "2️⃣",
-  ["3"] = "3️⃣",
-  ["4"] = "4️⃣",
-  ["5"] = "5️⃣",
-  ["6"] = "6️⃣",
-  ["7"] = "7️⃣",
-  ["8"] = "8️⃣",
-  ["9"] = "9️⃣",
-  ["0"] = "0️⃣",
-}
 
 -- 默认配置（默认仅绑定数字 1~9、0，避免干扰日常 a~z / 空格 / 回车输入）
 local DEFAULTS = {
@@ -30,9 +16,9 @@ local DEFAULTS = {
   characters = "1234567890",
   -- 仅 2 个可见分屏时直接切换，不进入编号选择（对齐 kitty focus_visible_window）
   skip_when_two = true,
-  -- 焦点分屏与非焦点分屏的颜色标识
-  focused_marker = "🟠",
-  normal_marker = "🔵",
+  -- 焦点分屏与非焦点分屏的文本标识（为空时不显示）
+  focused_marker = "*",
+  normal_marker = "",
   -- 无操作超时自动退出秒数
   timeout = 15,
 }
@@ -168,12 +154,34 @@ local function visible_panes(win)
   return panes
 end
 
--- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
+-- 按 UTF-8 字符边界安全截断字符串，避免在多字节字符中间切分产生非法 UTF-8
+local function truncate_utf8(str, max_bytes)
+  if max_bytes <= 0 then
+    return ""
+  end
+  if #str <= max_bytes then
+    return str
+  end
+  local pos = max_bytes + 1
+  while pos > 1 do
+    local b = str:byte(pos)
+    if b < 0x80 or b >= 0xC0 then
+      break
+    end
+    pos = pos - 1
+  end
+  return str:sub(1, pos - 1)
+end
+
+-- 生成简洁、无冗余符号的分屏标题（按 UTF-8 字符边界限制在 120 字节以内）
 local function format_badge_label(ch, orig_label, is_focused, cfg)
   local marker = is_focused and cfg.focused_marker or cfg.normal_marker
-  local badge = KEYCAP[ch] or ("【" .. ch .. "】")
-  local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
-  return string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
+  if type(marker) ~= "string" then
+    marker = ""
+  end
+  local badge = "[" .. ch .. marker .. "]"
+  local label = (orig_label and orig_label ~= "") and (badge .. " " .. orig_label) or badge
+  return truncate_utf8(label, 120)
 end
 
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
@@ -406,5 +414,8 @@ function M.setup(user_opts)
 
   return M
 end
+
+M._truncate_utf8 = truncate_utf8
+M._format_badge_label = format_badge_label
 
 return M

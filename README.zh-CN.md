@@ -32,7 +32,7 @@
 - **对齐 kitty `focus_visible_window` 的切换逻辑**
   - **1 个可见分屏**：无操作。
   - **2 个可见分屏**：直接秒切到另一个分屏，不进入编号选择状态。
-  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在各可见分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`），按**单个数字键**（`1`–`9`、`0`）直接切焦点，无需按回车。
+  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在各可见分屏标题栏临时展示简洁文本编号（当前焦点分屏如 `[1*]`，其余分屏如 `[2]`），按**单个数字键**（`1`–`9`、`0`）直接切焦点，无需按回车。
 - **零视觉干扰，不改任何 Rex 配置**
   - 不弹出浮动层，彻底没有浮窗顶部操作栏。
   - 不使用 `rex.mode`，不会触发 Rex 延迟 1 秒弹出的按键模式提示框。
@@ -120,8 +120,8 @@ require("rex-focus-visible-pane").setup({
   key = "cmd+e",
   characters = "1234567890",
   skip_when_two = true,
-  focused_marker = "🟠",
-  normal_marker = "🔵",
+  focused_marker = "*",
+  normal_marker = "",
   timeout = 15,
 })
 ```
@@ -131,8 +131,8 @@ require("rex-focus-visible-pane").setup({
 | `key` | `string` | `"cmd+e"` | 触发快捷键。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
 | `characters` | `string` | `"1234567890"` | 候选单键字符顺序。若单 Tab 常超过 10 个分屏，可扩展为 `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`。 |
 | `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接秒切（对齐 kitty）；设为 `false` 则 2 分屏也显示编号。 |
-| `focused_marker` | `string` | `"🟠"` | 当前焦点分屏的标题栏高亮图标。 |
-| `normal_marker` | `string` | `"🔵"` | 其他可见分屏的标题栏高亮图标。 |
+| `focused_marker` | `string` | `"*"` | 当前焦点分屏编号内的标识文本（为空时不显示，也可自定义为 `"🟠"` 等符号）。 |
+| `normal_marker` | `string` | `""` | 其他可见分屏编号内的标识文本（为空时不显示，也可自定义为 `"🔵"` 等符号）。 |
 | `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。 |
 
 ---
@@ -147,7 +147,7 @@ require("rex-focus-visible-pane").setup({
 
 因此本扩展采用**纯标题栏无损高亮 + 函数透传单键 + 按需短生命周期事件监听**的组合方案：
 
-1. 通过 `rex.session.set_block_label` 临时给各可见分屏加上高醒目彩色键帽编号（`🟠 1️⃣ 【 1 】 ━━━`），退出时无损恢复原始 `label`；
+1. 通过 `rex.session.set_block_label` 临时给各可见分屏加上简洁的方括号编号（`[1*] Title`、`[2] Title`），并进行 UTF-8 安全截断，退出时无损恢复原始 `label`；
 2. 通过 `rex.bind(key, fn)` 注册轻量单键拦截函数，仅在选择激活时消费按键，平时直接 `return false` 透传给终端；
 3. 仅在激活 3+ 分屏选择时按需拉起短生命周期 `rex do` 事件监听进程（带唯一 `token` 防止并发误取消），一旦检测到手动点选其他分屏、方向键切焦、切 Tab、布局变化或超时，立刻自动退出并终止监听进程，不常驻后台。
 
