@@ -253,8 +253,7 @@ local function start_watcher(session_id, snapshot)
   end
   local max_for = math.max(2, math.floor(snapshot.timeout + 2)) .. "s"
   return rex.exec.start(
-    { rex_bin, "do", "-s", session_id, "--for", max_for,
-      "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
+    { rex_bin, "do", "-s", session_id, "--for", max_for, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
     { detach = true, stdout = false, stderr = false }
   )
 end
@@ -275,7 +274,7 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg, mod
     local id, ch = panes[i].block_id, chars[i]
     local label = labels[id] or ""
     targets[ch] = { block_id = id, label = label }
-    local res = rex.session.set_block_label{
+    local res = rex.session.set_block_label {
       block_id = id,
       label = format_badge_label(ch, label, id == win.focused_block_id, cfg, mode),
     }
@@ -308,7 +307,7 @@ end
 local function cleanup_session(session_id, st)
   pending_by_session[session_id] = nil
   for _, target in pairs(st.targets) do
-    rex.session.set_block_label{
+    rex.session.set_block_label {
       session_id = session_id,
       block_id = target.block_id,
       label = target.label,
@@ -348,14 +347,14 @@ function M.setup(user_opts)
       if st.mode == "swap" then
         swap_blocks_safe(session_id, st.source_block_id, target.block_id)
       else
-        rex.session.focus_block{ session_id = session_id, block_id = target.block_id }
+        rex.session.focus_block { session_id = session_id, block_id = target.block_id }
       end
     end
     return true
   end
 
   local function trigger_selection(ctx, mode)
-    local view, err = rex.session.view{}
+    local view, err = rex.session.view {}
     if view == nil then
       error(err or "failed to read session view", 0)
     end
@@ -391,7 +390,7 @@ function M.setup(user_opts)
         end
       else
         local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
-        rex.session.focus_block{ block_id = other.block_id }
+        rex.session.focus_block { block_id = other.block_id }
       end
     elseif session_id then
       begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg, mode)
@@ -399,7 +398,7 @@ function M.setup(user_opts)
   end
 
   -- 主动作：触发可见分屏快速切换
-  rex.action{
+  rex.action {
     name = "focus_visible_pane",
     title = "Focus Visible Pane",
     description = "Kitty-style visible pane switcher: toggles immediately on 2 panes, or labels 3+ panes for single-key focus",
@@ -411,7 +410,7 @@ function M.setup(user_opts)
   }
 
   -- 交换动作：触发可见分屏单键交换
-  rex.action{
+  rex.action {
     name = "swap_visible_pane",
     title = "Swap Visible Pane",
     description = "Kitty-style visible pane swapper: swaps immediately on 2 panes, or labels 3+ panes for single-key swap",
@@ -423,7 +422,7 @@ function M.setup(user_opts)
   }
 
   -- 供 CLI / 外部显式触发的单键选择动作
-  rex.action{
+  rex.action {
     name = "focus_visible_pane_pick",
     title = "Focus Visible Pane: Pick Key",
     category = "Pane",
@@ -434,7 +433,7 @@ function M.setup(user_opts)
   }
 
   -- 供监听进程或外部取消选择模式的动作（支持 token 精确匹配防并发误取消）
-  rex.action{
+  rex.action {
     name = "focus_visible_pane_cancel",
     title = "Focus Visible Pane: Cancel",
     category = "Pane",
