@@ -168,37 +168,20 @@ local function visible_panes(win)
   return panes
 end
 
-local ELLIPSIS = "…"
-
--- 按 UTF-8 字符边界安全截断字符串，避免在多字节字符中间切断产生乱码
-local function truncate_utf8(text, max_bytes)
-  if max_bytes <= 0 then
-    return ""
-  end
-  if #text <= max_bytes then
+-- 标题最多保留 120 字节。若省略号前的边界落在字符内部，回退到该字符的首字节。
+local function truncate_label(text)
+  if #text <= 120 then
     return text
   end
-
-  local limit = max_bytes
-  local suffix = ""
-  if max_bytes > #ELLIPSIS then
-    limit = max_bytes - #ELLIPSIS
-    suffix = ELLIPSIS
-  end
-
-  local cut = limit
-  local next_byte = text:byte(cut + 1)
-  if next_byte and next_byte >= 0x80 and next_byte <= 0xBF then
-    while cut > 0 do
-      local b = text:byte(cut)
-      cut = cut - 1
-      if b < 0x80 or b >= 0xC0 then
-        break
-      end
+  local next_byte = 120 - #"…" + 1
+  while next_byte > 1 do
+    local b = text:byte(next_byte)
+    if b < 0x80 or b >= 0xC0 then
+      break
     end
+    next_byte = next_byte - 1
   end
-
-  return text:sub(1, cut) .. suffix
+  return text:sub(1, next_byte - 1) .. "…"
 end
 
 -- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
@@ -207,7 +190,7 @@ local function format_badge_label(ch, orig_label, is_focused, cfg)
   local badge = KEYCAP[ch] or ("【" .. ch .. "】")
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
   local label = string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix)
-  return truncate_utf8(label, 120)
+  return truncate_label(label)
 end
 
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
@@ -265,8 +248,7 @@ local function start_watcher(session_id, snapshot)
   end
   local max_for = math.max(2, math.floor(snapshot.timeout + 2)) .. "s"
   return rex.exec.start(
-    { rex_bin, "do", "-s", session_id, "--for", max_for,
-      "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
+    { rex_bin, "do", "-s", session_id, "--for", max_for, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
     { detach = true, stdout = false, stderr = false }
   )
 end
@@ -286,7 +268,7 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
     local id, ch = panes[i].block_id, chars[i]
     local label = labels[id] or ""
     targets[ch] = { block_id = id, label = label }
-    local res = rex.session.set_block_label{
+    local res = rex.session.set_block_label {
       block_id = id,
       label = format_badge_label(ch, label, id == win.focused_block_id, cfg),
     }
@@ -313,7 +295,7 @@ end
 local function cleanup_session(session_id, st)
   pending_by_session[session_id] = nil
   for _, target in pairs(st.targets) do
-    rex.session.set_block_label{
+    rex.session.set_block_label {
       session_id = session_id,
       block_id = target.block_id,
       label = target.label,
@@ -350,20 +332,20 @@ function M.setup(user_opts)
     end
     local target = st.targets[wanted_char]
     if target then
-      rex.session.focus_block{ session_id = session_id, block_id = target.block_id }
+      rex.session.focus_block { session_id = session_id, block_id = target.block_id }
     end
     return true
   end
 
   -- 主动作：触发可见分屏快速切换
-  rex.action{
+  rex.action {
     name = "focus_visible_pane",
     title = "Focus Visible Pane",
     description = "Kitty-style visible pane switcher: toggles immediately on 2 panes, or labels 3+ panes for single-key focus",
     category = "Pane",
     keywords = "kitty focus visible window pane number jump switch",
     run = function(ctx)
-      local view, err = rex.session.view{}
+      local view, err = rex.session.view {}
       if view == nil then
         error(err or "failed to read session view", 0)
       end
@@ -385,7 +367,7 @@ function M.setup(user_opts)
       end
       if cfg.skip_when_two and #panes == 2 then
         local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
-        rex.session.focus_block{ block_id = other.block_id }
+        rex.session.focus_block { block_id = other.block_id }
       elseif session_id then
         begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg)
       end
@@ -393,7 +375,7 @@ function M.setup(user_opts)
   }
 
   -- 供 CLI / 外部显式触发的单键选择动作
-  rex.action{
+  rex.action {
     name = "focus_visible_pane_pick",
     title = "Focus Visible Pane: Pick Key",
     category = "Pane",
@@ -404,7 +386,7 @@ function M.setup(user_opts)
   }
 
   -- 供监听进程或外部取消选择模式的动作（支持 token 精确匹配防并发误取消）
-  rex.action{
+  rex.action {
     name = "focus_visible_pane_cancel",
     title = "Focus Visible Pane: Cancel",
     category = "Pane",
