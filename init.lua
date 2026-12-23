@@ -42,62 +42,44 @@ local pending_by_session = {}
 local token_seq = 0
 local cached_rex_bin = nil
 
--- 校验并合并用户配置，保留显式传入的 false（例如 skip_when_two）。
-local function merge_config(user_opts)
-  if user_opts == nil then
+-- 先校验所有选项，再注册动作和按键。显式传入的 false 需要保留。
+local function merge_config(opts)
+  if opts == nil then
     return DEFAULTS
   end
-  if type(user_opts) ~= "table" then
-    error("rex-focus-visible-pane: setup options must be a table, got " .. type(user_opts), 0)
+  if type(opts) ~= "table" then
+    error("rex-focus-visible-pane: setup options must be a table", 0)
   end
-  for key, value in pairs(user_opts) do
-    local default = DEFAULTS[key]
-    if default == nil then
+  for key in pairs(opts) do
+    if DEFAULTS[key] == nil then
       error("rex-focus-visible-pane: unknown setup option '" .. tostring(key) .. "'", 0)
     end
-    local expected_type = type(default)
-    if type(value) ~= expected_type then
-      error(
-        string.format(
-          "rex-focus-visible-pane: setup option '%s' must be a %s, got %s",
-          tostring(key),
-          expected_type,
-          type(value)
-        ),
-        0
-      )
-    end
-    if key == "timeout" then
-      if value ~= value or value == math.huge or value == -math.huge or value < 0 then
-        error("rex-focus-visible-pane: setup option 'timeout' must be a finite number >= 0", 0)
-      end
-    end
   end
+
   local cfg = {}
   for key, default in pairs(DEFAULTS) do
-    local value = user_opts[key]
+    local value = opts[key]
     if value == nil then
       value = default
+    elseif type(value) ~= type(default) then
+      error(("rex-focus-visible-pane: option '%s' must be a %s"):format(key, type(default)), 0)
     end
     cfg[key] = value
+  end
+  if not (cfg.timeout >= 0 and cfg.timeout < math.huge) then
+    error("rex-focus-visible-pane: option 'timeout' must be a finite number >= 0", 0)
   end
   return cfg
 end
 
--- 将字符集拆分为去重后的大写 ASCII 字母/数字列表
+-- 每个候选键只占一个字节。具体标点键是否可绑定由 Rex 校验。
 local function parse_characters(chars)
-  if chars == "" then
-    error("rex-focus-visible-pane: setup option 'characters' must not be empty", 0)
+  if chars == "" or chars:find("[^!-~]") then
+    error("rex-focus-visible-pane: option 'characters' must contain printable ASCII keys without spaces", 0)
   end
   local list = {}
   local seen = {}
   for ch in chars:upper():gmatch(".") do
-    if not ch:match("^[A-Z0-9]$") then
-      error(
-        "rex-focus-visible-pane: setup option 'characters' must contain only ASCII letters (A-Z) and digits (0-9)",
-        0
-      )
-    end
     if not seen[ch] then
       seen[ch] = true
       table.insert(list, ch)
@@ -203,12 +185,29 @@ local function visible_panes(win)
   return panes
 end
 
+-- 标题最多保留 120 字节。若省略号前的边界落在字符内部，回退到该字符的首字节。
+local function truncate_label(text)
+  if #text <= 120 then
+    return text
+  end
+  local next_byte = 120 - #"…" + 1
+  while next_byte > 1 do
+    local b = text:byte(next_byte)
+    if b < 0x80 or b >= 0xC0 then
+      break
+    end
+    next_byte = next_byte - 1
+  end
+  return text:sub(1, next_byte - 1) .. "…"
+end
+
 -- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
 local function format_badge_label(ch, orig_label, is_focused, cfg)
   local marker = is_focused and cfg.focused_marker or cfg.normal_marker
   local badge = KEYCAP[ch] or ("【" .. ch .. "】")
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
-  return string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
+  local label = string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix)
+  return truncate_label(label)
 end
 
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
@@ -266,8 +265,7 @@ local function start_watcher(session_id, snapshot)
   end
   local max_for = math.max(2, math.floor(snapshot.timeout + 2)) .. "s"
   return rex.exec.start(
-    { rex_bin, "do", "-s", session_id, "--for", max_for,
-      "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
+    { rex_bin, "do", "-s", session_id, "--for", max_for, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
     { detach = true, stdout = false, stderr = false }
   )
 end
@@ -287,7 +285,7 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
     local id, ch = panes[i].block_id, chars[i]
     local label = labels[id] or ""
     targets[ch] = { block_id = id, label = label }
-    local res = rex.session.set_block_label{
+    local res = rex.session.set_block_label {
       block_id = id,
       label = format_badge_label(ch, label, id == win.focused_block_id, cfg),
     }
@@ -314,7 +312,7 @@ end
 local function cleanup_session(session_id, st)
   pending_by_session[session_id] = nil
   for _, target in pairs(st.targets) do
-    rex.session.set_block_label{
+    rex.session.set_block_label {
       session_id = session_id,
       block_id = target.block_id,
       label = target.label,
@@ -351,20 +349,20 @@ function M.setup(user_opts)
     end
     local target = st.targets[wanted_char]
     if target then
-      rex.session.focus_block{ session_id = session_id, block_id = target.block_id }
+      rex.session.focus_block { session_id = session_id, block_id = target.block_id }
     end
     return true
   end
 
   -- 主动作：触发可见分屏快速切换
-  rex.action{
+  rex.action {
     name = "focus_visible_pane",
     title = "Focus Visible Pane",
     description = "Kitty-style visible pane switcher: toggles immediately on 2 panes, or labels 3+ panes for single-key focus",
     category = "Pane",
     keywords = "kitty focus visible window pane number jump switch",
     run = function(ctx)
-      local view, err = rex.session.view{}
+      local view, err = rex.session.view {}
       if view == nil then
         error(err or "failed to read session view", 0)
       end
@@ -386,7 +384,7 @@ function M.setup(user_opts)
       end
       if cfg.skip_when_two and #panes == 2 then
         local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
-        rex.session.focus_block{ block_id = other.block_id }
+        rex.session.focus_block { block_id = other.block_id }
       elseif session_id then
         begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg)
       end
@@ -394,7 +392,7 @@ function M.setup(user_opts)
   }
 
   -- 供 CLI / 外部显式触发的单键选择动作
-  rex.action{
+  rex.action {
     name = "focus_visible_pane_pick",
     title = "Focus Visible Pane: Pick Key",
     category = "Pane",
@@ -405,7 +403,7 @@ function M.setup(user_opts)
   }
 
   -- 供监听进程或外部取消选择模式的动作（支持 token 精确匹配防并发误取消）
-  rex.action{
+  rex.action {
     name = "focus_visible_pane_cancel",
     title = "Focus Visible Pane: Cancel",
     category = "Pane",

@@ -135,6 +135,8 @@ require("rex-focus-visible-pane").setup({
 | `normal_marker` | `string` | `"🔵"` | 其他可见分屏的标题栏高亮图标。 |
 | `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。 |
 
+编辑后可用 `rex config check` 检查。未知选项、类型错误、负数或非有限的超时值会触发配置错误。`characters` 至少包含一个 Rex 支持的可打印 ASCII 单键，不能包含空格。字母不区分大小写，重复键只计一次。
+
 ---
 
 ## 设计思路
