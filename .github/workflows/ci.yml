@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lua-checks:
+    name: Lua 5.1 syntax, lint, format and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 安装 Lua 5.1、Luacheck 和 StyLua
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends lua5.1 lua-check
+          curl -fsSL --retry 3 https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-x86_64.zip -o stylua.zip
+          echo "0614b17b21f02f8ac6f39723c5a2f1920c3421ecefa4e5a79e0e7a871d821849  stylua.zip" | sha256sum -c -
+          unzip -q stylua.zip stylua -d bin
+          chmod +x bin/stylua
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: 检查插件、示例和监听脚本，运行回归测试
+        run: LUA=lua5.1 LUAC=luac5.1 sh scripts/check.sh

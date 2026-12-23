@@ -70,6 +70,7 @@ end
 local function create_harness(pane_count, opts, label_fn)
   local now = 1000
   local real_os_time = os.time
+  -- luacheck: ignore 122
   os.time = function()
     return now
   end
@@ -192,6 +193,7 @@ local function create_harness(pane_count, opts, label_fn)
   local ctx = { session_id = state.session_id }
 
   local function cleanup_env()
+    -- luacheck: ignore 122
     os.time = real_os_time
     _G.rex = nil
   end
@@ -246,7 +248,9 @@ run_test("10 panes single page: no page indicator and Tab passes through", funct
     h.assert_all_restored()
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 2: 11 panes (2 pages) can page to pane 11, focus it, and restore all labels
@@ -277,7 +281,9 @@ run_test("11 panes: page 1 -> page 2 -> pick pane 11 and restore all labels", fu
     assert_eq(h.state.watcher_kills, 1, "watcher should be killed on pick")
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 3: 25 panes (3 pages) and forward/backward wrap-around
@@ -312,7 +318,9 @@ run_test("25 panes (3 pages): forward and backward wrap-around and pick pane 25"
     h.assert_all_restored()
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 4: Inactive key passthrough
@@ -328,7 +336,9 @@ run_test("Inactive selection: all bound keys pass through (return false)", funct
     h.assert_all_restored()
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 5: Full label restoration on cancel (Escape, Ctrl+C, re-trigger)
@@ -344,7 +354,9 @@ run_test("Cancel on page 2 restores all labels cleanly", function()
     assert_false(h.press("tab"), "tab passes through after cancel")
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 6: Timeout resets while paging, and expires cleanly if exceeded before paging
@@ -368,7 +380,9 @@ run_test("Timeout resets on page switch and cleans up + passes through when expi
     assert_eq(h.state.watcher_kills, 1, "watcher killed on timeout cleanup")
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 7: Empty page keys skip binding cleanly
@@ -380,7 +394,9 @@ run_test("Empty next_page_key / prev_page_key skip binding cleanly", function()
     assert_eq(#h.state.warnings, 0, "empty page keys should not warn")
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 8: Conflict between page key and char_list skips duplicate binding and warns
@@ -395,7 +411,9 @@ run_test("Page key conflicting with char_list skips duplicate binding and logs w
     h.assert_all_restored()
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 9: focus_visible_pane_page Rex action for CLI / Command Palette
@@ -419,7 +437,9 @@ run_test("focus_visible_pane_page action switches pages forward and backward", f
     h.assert_all_restored()
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 10: Badge label stays <= 120 bytes and preserves [page/total] even with long labels
@@ -436,7 +456,9 @@ run_test("Badge label stays within 120 bytes and preserves [page/total] for long
     h.assert_all_restored()
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 -- Test 11: WATCH_SCRIPT keeps selection active during label-only updates and cancels on focus change
@@ -506,7 +528,9 @@ run_test("WATCH_SCRIPT ignores label-only updates and cancels on focus change", 
     h.assert_all_restored()
   end)
   h.cleanup_env()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
