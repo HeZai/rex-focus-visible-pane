@@ -1,6 +1,6 @@
 -- Unit tests for selection timeout normalization, watcher arguments, expiry,
 -- and SIGTERM cleanup in rex-focus-visible-pane.
--- Run with: lua5.1 tests/timeout_spec.lua
+-- Run with: lua5.1 tests/test_timeout.lua
 
 local passed = 0
 local failed = 0
@@ -92,12 +92,11 @@ local function create_harness(user_opts)
     revision = 10,
   }
 
-  local orig_os_time = os.time
-  local orig_rex = _G.rex
-
-  os.time = function()
-    return state.now
-  end
+  local mock_os = setmetatable({
+    time = function()
+      return state.now
+    end,
+  }, { __index = os })
 
   local exec_table = {
     start = function(cmd, opts)
@@ -127,7 +126,7 @@ local function create_harness(user_opts)
     end,
   })
 
-  _G.rex = {
+  local mock_rex = {
     exec = exec_table,
     json = {
       encode = function(tbl)
@@ -162,18 +161,15 @@ local function create_harness(user_opts)
 
   local chunk, load_err = loadfile("init.lua")
   if not chunk then
-    os.time = orig_os_time
-    _G.rex = orig_rex
     error("failed to load init.lua: " .. tostring(load_err))
   end
 
+  local env = setmetatable({ os = mock_os, rex = mock_rex }, { __index = _G })
+  setfenv(chunk, env)
   local mod = chunk()
   mod.setup(user_opts)
 
-  function state.cleanup()
-    os.time = orig_os_time
-    _G.rex = orig_rex
-  end
+  function state.cleanup() end
 
   return state
 end
@@ -226,7 +222,7 @@ end
 run_test("default timeout (15) passes --for 17s, expires after 15s, and sends SIGTERM", function()
   local h = create_harness(nil)
   local ok, err = pcall(function()
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     assert_eq(#h.started_watchers, 1, "watcher started")
     local watcher = h.started_watchers[1]
     local for_idx, for_val = find_arg(watcher.cmd, "--for")
@@ -236,20 +232,22 @@ run_test("default timeout (15) passes --for 17s, expires after 15s, and sends SI
 
     -- Advance past 15s timeout
     h.now = 1016
-    local consumed = h.binds["2"]({ session_id = "sess-1" })
+    local consumed = h.binds["2"] { session_id = "sess-1" }
     assert_false(consumed, "expired keypress should passthrough")
     assert_eq(#h.focus_calls, 0, "expired keypress should not focus")
     assert_eq(#watcher.kills, 1, "watcher should be killed once")
     assert_eq(watcher.kills[1], "SIGTERM", "watcher kill signal")
   end)
   h.cleanup()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 run_test("extended timeout (150) passes --for 152s and accepts picks before expiry", function()
-  local h = create_harness({ timeout = 150 })
+  local h = create_harness { timeout = 150 }
   local ok, err = pcall(function()
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     assert_eq(#h.started_watchers, 1, "watcher started")
     local watcher = h.started_watchers[1]
     local for_idx, for_val = find_arg(watcher.cmd, "--for")
@@ -259,7 +257,7 @@ run_test("extended timeout (150) passes --for 152s and accepts picks before expi
 
     -- Still valid at +100s
     h.now = 1100
-    local consumed = h.binds["2"]({ session_id = "sess-1" })
+    local consumed = h.binds["2"] { session_id = "sess-1" }
     assert_true(consumed, "keypress before 150s should be consumed")
     assert_eq(#h.focus_calls, 1, "should focus pane 2")
     assert_eq(h.focus_calls[1].block_id, "b2", "focused block_id")
@@ -267,21 +265,23 @@ run_test("extended timeout (150) passes --for 152s and accepts picks before expi
 
     -- Re-open and test expiry past 150s
     h.now = 2000
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     local watcher2 = h.started_watchers[2]
     h.now = 2151
-    local consumed2 = h.binds["3"]({ session_id = "sess-1" })
+    local consumed2 = h.binds["3"] { session_id = "sess-1" }
     assert_false(consumed2, "keypress after 150s should expire")
     assert_eq(watcher2.kills[1], "SIGTERM", "watcher2 killed on expiry")
   end)
   h.cleanup()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 run_test("timeout = 0 omits --for, never expires, and sends SIGTERM on pick", function()
-  local h = create_harness({ timeout = 0 })
+  local h = create_harness { timeout = 0 }
   local ok, err = pcall(function()
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     assert_eq(#h.started_watchers, 1, "watcher started")
     local watcher = h.started_watchers[1]
     local for_idx = find_arg(watcher.cmd, "--for")
@@ -290,7 +290,7 @@ run_test("timeout = 0 omits --for, never expires, and sends SIGTERM on pick", fu
 
     -- Wait 1 hour; selection must remain active
     h.now = 4600
-    local consumed = h.binds["3"]({ session_id = "sess-1" })
+    local consumed = h.binds["3"] { session_id = "sess-1" }
     assert_true(consumed, "keypress should still be consumed when timeout = 0")
     assert_eq(#h.focus_calls, 1, "should focus pane 3")
     assert_eq(h.focus_calls[1].block_id, "b3", "focused block_id")
@@ -298,25 +298,29 @@ run_test("timeout = 0 omits --for, never expires, and sends SIGTERM on pick", fu
     assert_eq(watcher.kills[1], "SIGTERM", "watcher killed with SIGTERM")
   end)
   h.cleanup()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 run_test("negative timeout (-1) normalizes to 0, omits --for, and never expires", function()
-  local h = create_harness({ timeout = -1 })
+  local h = create_harness { timeout = -1 }
   local ok, err = pcall(function()
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     local watcher = h.started_watchers[1]
     local for_idx = find_arg(watcher.cmd, "--for")
     assert_true(for_idx == nil, "--for should be omitted when timeout = -1")
     assert_eq(h.encoded_snapshots[1].timeout, 0, "snapshot timeout normalized to 0")
 
     h.now = 9999
-    local consumed = h.binds["2"]({ session_id = "sess-1" })
+    local consumed = h.binds["2"] { session_id = "sess-1" }
     assert_true(consumed, "keypress should not expire for negative timeout")
     assert_eq(watcher.kills[1], "SIGTERM", "watcher killed on pick")
   end)
   h.cleanup()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 run_test("invalid and non-finite timeout values fall back to 15 (--for 17s)", function()
@@ -330,9 +334,9 @@ run_test("invalid and non-finite timeout values fall back to 15 (--for 17s)", fu
   }
 
   for _, case in ipairs(invalid_values) do
-    local h = create_harness({ timeout = case.val })
+    local h = create_harness { timeout = case.val }
     local ok, err = pcall(function()
-      h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+      h.actions.focus_visible_pane.run { session_id = "sess-1" }
       local watcher = h.started_watchers[1]
       local for_idx, for_val = find_arg(watcher.cmd, "--for")
       assert_true(for_idx ~= nil, case.label .. ": --for should be present")
@@ -340,47 +344,51 @@ run_test("invalid and non-finite timeout values fall back to 15 (--for 17s)", fu
       assert_eq(h.encoded_snapshots[1].timeout, 15, case.label .. ": snapshot timeout should fall back to 15")
     end)
     h.cleanup()
-    if not ok then error(err, 0) end
+    if not ok then
+      error(err, 0)
+    end
   end
 end)
 
 run_test("timeout = 0 watcher receives SIGTERM on Esc, Ctrl+C, toggle, and cancel action", function()
-  local h = create_harness({ timeout = 0 })
+  local h = create_harness { timeout = 0 }
   local ok, err = pcall(function()
     -- 1. Esc
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     local w1 = h.started_watchers[1]
-    assert_true(h.binds["escape"]({ session_id = "sess-1" }), "escape should consume while active")
+    assert_true(h.binds["escape"] { session_id = "sess-1" }, "escape should consume while active")
     assert_eq(w1.kills[1], "SIGTERM", "escape kills watcher")
 
     -- 2. Ctrl+C
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     local w2 = h.started_watchers[2]
-    assert_true(h.binds["ctrl+c"]({ session_id = "sess-1" }), "ctrl+c should consume while active")
+    assert_true(h.binds["ctrl+c"] { session_id = "sess-1" }, "ctrl+c should consume while active")
     assert_eq(w2.kills[1], "SIGTERM", "ctrl+c kills watcher")
 
     -- 3. Toggle (cmd+e / focus_visible_pane again)
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     local w3 = h.started_watchers[3]
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     assert_eq(w3.kills[1], "SIGTERM", "toggle kills watcher")
     assert_eq(#h.started_watchers, 3, "toggle should not start a new watcher")
 
     -- 4. Event-driven cancel action with matching token
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     local w4 = h.started_watchers[4]
     local snap4 = h.encoded_snapshots[4]
     h.actions.focus_visible_pane_cancel.run({ session_id = "sess-1" }, { token = snap4.token })
     assert_eq(w4.kills[1], "SIGTERM", "cancel action kills watcher")
   end)
   h.cleanup()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 run_test("WATCH_SCRIPT omits rex.after when timeout = 0 and cancels when view is nil", function()
-  local h = create_harness({ timeout = 0 })
+  local h = create_harness { timeout = 0 }
   local ok, err = pcall(function()
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     local watcher = h.started_watchers[1]
     local _, script_src = find_arg(watcher.cmd, "-e")
     assert_true(type(script_src) == "string", "WATCH_SCRIPT captured")
@@ -399,13 +407,15 @@ run_test("WATCH_SCRIPT omits rex.after when timeout = 0 and cancels when view is
     assert_eq(res.stop_codes[1], 0, "rex.stop(0) called")
   end)
   h.cleanup()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 run_test("WATCH_SCRIPT schedules rex.after when timeout > 0", function()
-  local h = create_harness({ timeout = 150 })
+  local h = create_harness { timeout = 150 }
   local ok, err = pcall(function()
-    h.actions.focus_visible_pane.run({ session_id = "sess-1" })
+    h.actions.focus_visible_pane.run { session_id = "sess-1" }
     local watcher = h.started_watchers[1]
     local _, script_src = find_arg(watcher.cmd, "-e")
     local snap = h.encoded_snapshots[1]
@@ -421,7 +431,9 @@ run_test("WATCH_SCRIPT schedules rex.after when timeout > 0", function()
     assert_eq(res.stop_codes[1], 0, "rex.stop(0) called")
   end)
   h.cleanup()
-  if not ok then error(err, 0) end
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 io.write(string.format("\nSummary: %d passed, %d failed\n", passed, failed))
