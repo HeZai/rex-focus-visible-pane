@@ -263,11 +263,13 @@ local function start_watcher(session_id, snapshot)
   if not rex_bin then
     return
   end
-  local max_for = math.max(2, math.floor(snapshot.timeout + 2)) .. "s"
-  return rex.exec.start(
-    { rex_bin, "do", "-s", session_id, "--for", max_for, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
-    { detach = true, stdout = false, stderr = false }
-  )
+  local cmd = { rex_bin, "do", "-s", session_id, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) }
+  -- 禁用超时时仍需监听手动切焦、切换标签页和关闭分屏。
+  if snapshot.timeout > 0 then
+    table.insert(cmd, "--for")
+    table.insert(cmd, math.ceil(snapshot.timeout + 2) .. "s")
+  end
+  return rex.exec.start(cmd, { detach = true, stdout = false, stderr = false })
 end
 
 -- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。

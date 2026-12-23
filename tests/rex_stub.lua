@@ -29,13 +29,27 @@ return function(count, opts, title)
         win.focused_block_id = args.block_id
       end,
     },
-    exec = setmetatable({ start = function() end }, {
+    exec = setmetatable({
+      start = function(cmd)
+        local watcher = { cmd = cmd, args = state.snapshot }
+        function watcher.running()
+          return not watcher.stopped
+        end
+        function watcher:kill(signal)
+          assert(signal == "SIGTERM")
+          self.stopped = true
+        end
+        state.watcher = watcher
+        return watcher
+      end,
+    }, {
       __call = function()
         return { ok = true }
       end,
     }),
     json = {
-      encode = function()
+      encode = function(snapshot)
+        state.snapshot = snapshot
         return "{}"
       end,
     },
@@ -43,6 +57,9 @@ return function(count, opts, title)
   dofile("init.lua").setup(opts)
   function state.run(name, args)
     return actions[name](ctx, args or {})
+  end
+  function state.key(key)
+    return state.keys[key](ctx)
   end
   return state
 end

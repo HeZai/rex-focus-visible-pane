@@ -133,7 +133,7 @@ require("rex-focus-visible-pane").setup({
 | `skip_when_two` | `boolean` | `true` | Immediately switch to the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
 | `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
 | `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |
-| `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. |
+| `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. Set to `0` to disable automatic timeout, or increase to a larger positive number (e.g. `150`) to extend it. |
 
 Run `rex config check` after editing. Unknown options, incorrect types and negative or non-finite timeouts cause a configuration error. Use at least one printable ASCII key supported by Rex for `characters`, without spaces. Repeated keys count once, ignoring letter case.
 
@@ -158,7 +158,7 @@ To keep **zero external dependencies**, **zero Rex settings changes**, and **tru
 ## Notes & Limitations
 
 - **Pane Header visibility**: Because numbers are shown in each pane's header, this extension assumes pane headers are not globally set to `Hidden` in Rex.
-- **Clicking the already-focused pane**: Clicking a pane that *already* holds focus does not emit a focus-change event from Rex Server; press `Esc` / `Cmd+E` to dismiss immediately, or let it auto-restore after `timeout`.
+- **Clicking the already-focused pane**: Clicking a pane that *already* holds focus does not emit a focus-change event from Rex Server; press `Esc`, `Ctrl+C`, or `Cmd+E` to dismiss immediately, or let it auto-restore after `timeout` (when `timeout = 0`, dismiss manually with `Esc`, `Ctrl+C`, or `Cmd+E`).
 
 ---
 
