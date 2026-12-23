@@ -32,7 +32,7 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 - **Exact kitty `focus_visible_window` flow**
   - **1 visible pane**: no-op.
   - **2 visible panes**: toggles directly to the other pane instantaneously without entering selection mode.
-  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`). When visible panes exceed the character pool (e.g. 11+ panes), press `Tab` / `Shift+Tab` to switch pages (`[1/2]`, `[2/2]`, ...) so every pane remains keyboard-reachable.
+  - **3+ visible panes**: highlights the pane headers on the current page in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`). When visible panes exceed the character pool (e.g. 11+ panes), press `Tab` / `Shift+Tab` to switch pages (`[1/2]`, `[2/2]`, ...) so every pane remains keyboard-reachable.
 - **Zero visual clutter & zero Rex config changes**
   - No floating windows or extra pane action bars.
   - No `rex.mode` usage (avoids Rex's delayed key-mode hints overlay).
@@ -110,6 +110,8 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 
 You can also trigger the switcher from Rex's **Command Palette** (`Shift+Cmd+P` → `Focus Visible Pane` / `Focus Visible Pane: Switch Page`) or CLI (`rex do focus_visible_pane`, `rex do focus_visible_pane_page`).
 
+Run `rex do focus_visible_pane_page delta=-1` for the previous page. The optional `delta` must be an integer. Trigger, selection and cancel keys take precedence over page keys.
+
 ---
 
 ## Configuration
@@ -132,13 +134,15 @@ require("rex-focus-visible-pane").setup({
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `key` | `string` | `"cmd+e"` | Shortcut to trigger visible pane switching. Set to `""` to bind manually via `rex.bind`. |
-| `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints per page. When visible panes exceed this pool, panes are automatically paginated; you can also extend it with letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) for larger pages. |
-| `next_page_key` | `string` | `"tab"` | Shortcut to advance to the next page when visible panes exceed `#characters` (wraps around; passes through when inactive or single-page). Set to `""` to disable. |
-| `prev_page_key` | `string` | `"shift+tab"` | Shortcut to move to the previous page when visible panes exceed `#characters` (wraps around; passes through when inactive or single-page). Set to `""` to disable. |
+| `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints per page. When visible panes exceed this pool, the switcher paginates them. Add letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) for larger pages. |
+| `next_page_key` | `string` | `"tab"` | Shortcut to advance to the next page when visible panes exceed the number of distinct keys (wraps around and passes through when inactive or on a single page). Set to `""` to disable. |
+| `prev_page_key` | `string` | `"shift+tab"` | Shortcut to move to the previous page when visible panes exceed the number of distinct keys (wraps around and passes through when inactive or on a single page). Set to `""` to disable. |
 | `skip_when_two` | `boolean` | `true` | Immediately switch to the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
 | `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
 | `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |
-| `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. |
+| `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. Set to `0` to disable automatic timeout, or increase to a larger positive number (e.g. `150`) to extend it. |
+
+Run `rex config check` after editing. Unknown options, incorrect types and negative or non-finite timeouts cause a configuration error. Use at least one printable ASCII key supported by Rex for `characters`, without spaces. Repeated keys count once, ignoring letter case.
 
 ---
 
@@ -161,7 +165,7 @@ To keep **zero external dependencies**, **zero Rex settings changes**, and **tru
 ## Notes & Limitations
 
 - **Pane Header visibility**: Because numbers are shown in each pane's header, this extension assumes pane headers are not globally set to `Hidden` in Rex.
-- **Clicking the already-focused pane**: Clicking a pane that *already* holds focus does not emit a focus-change event from Rex Server; press `Esc` / `Cmd+E` to dismiss immediately, or let it auto-restore after `timeout`.
+- **Clicking the already-focused pane**: Clicking a pane that *already* holds focus does not emit a focus-change event from Rex Server; press `Esc`, `Ctrl+C`, or `Cmd+E` to dismiss immediately, or let it auto-restore after `timeout` (when `timeout = 0`, dismiss manually with `Esc`, `Ctrl+C`, or `Cmd+E`).
 
 ---
 

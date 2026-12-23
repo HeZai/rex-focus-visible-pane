@@ -24,11 +24,10 @@ local KEYCAP = {
   ["0"] = "0️⃣",
 }
 
--- 默认配置（默认仅绑定数字 1~9、0 及翻页键，避免干扰日常 a~z / 空格 / 回车输入）
+-- 默认配置（默认仅绑定数字 1~9、0，避免干扰日常 a~z / 空格 / 回车输入）
 local DEFAULTS = {
   key = "cmd+e",
   characters = "1234567890",
-  -- 超过单页字符池上限时的翻页快捷键（未激活选择或仅 1 页时直接透传）
   next_page_key = "tab",
   prev_page_key = "shift+tab",
   -- 仅 2 个可见分屏时直接切换，不进入编号选择（对齐 kitty focus_visible_window）
@@ -45,24 +44,41 @@ local pending_by_session = {}
 local token_seq = 0
 local cached_rex_bin = nil
 
--- 只合并已知配置，保留显式传入的 false（例如 skip_when_two）。
-local function merge_config(user_opts)
-  if type(user_opts) ~= "table" then
+-- 先校验所有选项，再注册动作和按键。显式传入的 false 需要保留。
+local function merge_config(opts)
+  if opts == nil then
     return DEFAULTS
   end
+  if type(opts) ~= "table" then
+    error("rex-focus-visible-pane: setup options must be a table", 0)
+  end
+  for key in pairs(opts) do
+    if DEFAULTS[key] == nil then
+      error("rex-focus-visible-pane: unknown setup option '" .. tostring(key) .. "'", 0)
+    end
+  end
+
   local cfg = {}
   for key, default in pairs(DEFAULTS) do
-    local value = user_opts[key]
+    local value = opts[key]
     if value == nil then
       value = default
+    elseif type(value) ~= type(default) then
+      error(("rex-focus-visible-pane: option '%s' must be a %s"):format(key, type(default)), 0)
     end
     cfg[key] = value
+  end
+  if not (cfg.timeout >= 0 and cfg.timeout < math.huge) then
+    error("rex-focus-visible-pane: option 'timeout' must be a finite number >= 0", 0)
   end
   return cfg
 end
 
--- 将字符集拆分为去重后的大写单字符列表
+-- 每个候选键只占一个字节。具体标点键是否可绑定由 Rex 校验。
 local function parse_characters(chars)
+  if chars == "" or chars:find("[^!-~]") then
+    error("rex-focus-visible-pane: option 'characters' must contain printable ASCII keys without spaces", 0)
+  end
   local list = {}
   local seen = {}
   for ch in chars:upper():gmatch(".") do
@@ -171,13 +187,29 @@ local function visible_panes(win)
   return panes
 end
 
+-- 标题最多保留 120 字节。若省略号前的边界落在字符内部，回退到该字符的首字节。
+local function truncate_label(text)
+  if #text <= 120 then
+    return text
+  end
+  local next_byte = 120 - #"…" + 1
+  while next_byte > 1 do
+    local b = text:byte(next_byte)
+    if b < 0x80 or b >= 0xC0 then
+      break
+    end
+    next_byte = next_byte - 1
+  end
+  return text:sub(1, next_byte - 1) .. "…"
+end
+
 -- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
-local function format_badge_label(ch, orig_label, is_focused, cfg, page, page_count)
+local function format_badge_label(ch, orig_label, is_focused, cfg, page_tag)
   local marker = is_focused and cfg.focused_marker or cfg.normal_marker
   local badge = KEYCAP[ch] or ("【" .. ch .. "】")
-  local page_tag = (page_count and page_count > 1) and string.format(" [%d/%d]", page, page_count) or ""
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
-  return string.format("%s %s 【 %s 】%s ━━━%s", marker, badge, ch, page_tag, suffix):sub(1, 120)
+  local label = string.format("%s %s 【 %s 】%s ━━━%s", marker, badge, ch, page_tag, suffix)
+  return truncate_label(label)
 end
 
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
@@ -233,56 +265,17 @@ local function start_watcher(session_id, snapshot)
   if not rex_bin then
     return
   end
-  local max_for = math.max(2, math.floor(snapshot.timeout + 2)) .. "s"
-  return rex.exec.start(
-    { rex_bin, "do", "-s", session_id, "--for", max_for, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) },
-    { detach = true, stdout = false, stderr = false }
-  )
-end
-
--- 还原上一页分屏标题并仅为当前页分屏写入编号徽章。
-local function render_page(session_id, st, page, revision)
-  for _, target in pairs(st.targets) do
-    local res = rex.session.set_block_label {
-      session_id = session_id,
-      block_id = target.block_id,
-      label = target.label,
-    }
-    if res and res.revision and revision then
-      revision = math.max(revision, res.revision)
-    end
+  local cmd = { rex_bin, "do", "-s", session_id, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) }
+  -- 禁用超时时仍需监听手动切焦、切换标签页和关闭分屏。
+  if snapshot.timeout > 0 then
+    table.insert(cmd, "--for")
+    table.insert(cmd, math.ceil(snapshot.timeout + 2) .. "s")
   end
-
-  local targets = {}
-  local per_page = #st.chars
-  local start_idx = (page - 1) * per_page + 1
-  local end_idx = math.min(#st.panes, start_idx + per_page - 1)
-  for i = start_idx, end_idx do
-    local id = st.panes[i].block_id
-    local ch = st.chars[i - start_idx + 1]
-    local label = st.labels[id] or ""
-    targets[ch] = { block_id = id, label = label }
-    local res = rex.session.set_block_label {
-      session_id = session_id,
-      block_id = id,
-      label = format_badge_label(ch, label, id == st.focused_block_id, st.cfg, page, st.page_count),
-    }
-    if res and res.revision and revision then
-      revision = math.max(revision, res.revision)
-    end
-  end
-
-  st.page = page
-  st.targets = targets
-  return revision
+  return rex.exec.start(cmd, { detach = true, stdout = false, stderr = false })
 end
 
 -- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
-local function begin_selection(session_id, win, panes, revision, chars, cfg)
-  if #chars == 0 then
-    return
-  end
-
+local function begin_selection(session_id, win, panes, revision, chars, cfg, page)
   local labels, block_count = {}, 0
   for _, layer in ipairs(win.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
@@ -291,22 +284,35 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
     end
   end
 
+  local targets = {}
+  local page_count = math.ceil(#panes / #chars)
+  local page_tag = page_count > 1 and string.format(" [%d/%d]", page, page_count) or ""
+  local offset = (page - 1) * #chars
+  for i = 1, math.min(#panes - offset, #chars) do
+    local id, ch = panes[offset + i].block_id, chars[i]
+    local label = labels[id] or ""
+    targets[ch] = { block_id = id, label = label }
+    local res = rex.session.set_block_label {
+      block_id = id,
+      label = format_badge_label(ch, label, id == win.focused_block_id, cfg, page_tag),
+    }
+    if res and res.revision then
+      revision = math.max(revision, res.revision)
+    end
+  end
+
   token_seq = token_seq + 1
   local now = os.time()
   local st = {
     started_at = now,
     token = now .. "-" .. token_seq,
-    panes = panes,
-    labels = labels,
-    chars = chars,
-    cfg = cfg,
+    targets = targets,
+    page = page,
+    page_count = page_count,
+    window_id = win.window_id,
     focused_block_id = win.focused_block_id,
-    page = 1,
-    page_count = math.ceil(#panes / #chars),
-    targets = {},
+    pane_count = #panes,
   }
-  revision = render_page(session_id, st, 1, revision)
-
   pending_by_session[session_id] = st
   st.watcher = start_watcher(session_id, {
     revision = revision,
@@ -344,6 +350,10 @@ function M.setup(user_opts)
   local cfg = merge_config(user_opts)
   local char_list = parse_characters(cfg.characters)
 
+  local function expired(st)
+    return cfg.timeout > 0 and os.time() - st.started_at > cfg.timeout
+  end
+
   local function handle_pick_key(ctx, wanted_char, expected_token)
     local session_id = ctx and ctx.session_id
     local st = pending_by_session[session_id]
@@ -352,9 +362,9 @@ function M.setup(user_opts)
       return false
     end
 
-    local expired = cfg.timeout > 0 and os.time() - st.started_at > cfg.timeout
+    local timed_out = expired(st)
     cleanup_session(session_id, st)
-    if expired then
+    if timed_out then
       return false
     end
     local target = st.targets[wanted_char]
@@ -365,26 +375,32 @@ function M.setup(user_opts)
   end
 
   local function handle_page_key(ctx, delta)
-    local session_id = ctx and ctx.session_id
+    local session_id = ctx.session_id
     local st = pending_by_session[session_id]
-    if not st then
+    if not st or st.page_count == 1 then
       return false
     end
-
-    local expired = cfg.timeout > 0 and os.time() - st.started_at > cfg.timeout
-    if expired then
-      cleanup_session(session_id, st)
-      return false
+    if delta % 1 ~= 0 then
+      error("focus_visible_pane_page: delta must be an integer", 0)
     end
 
-    if st.page_count <= 1 then
+    -- 翻页时先还原旧页，再为新页启动独立计时。旧监听的 token 无法取消新页。
+    local timed_out = expired(st)
+    cleanup_session(session_id, st)
+    if timed_out then
       return false
     end
-
-    local step = tonumber(delta) or 1
-    local next_page = ((st.page - 1 + step) % st.page_count) + 1
-    render_page(session_id, st, next_page)
-    st.started_at = os.time()
+    local view = rex.session.view {}
+    local win = find_active_window(view)
+    if not win or win.window_id ~= st.window_id or win.focused_block_id ~= st.focused_block_id then
+      return false
+    end
+    local panes = visible_panes(win)
+    if #panes ~= st.pane_count then
+      return false
+    end
+    local page = (st.page - 1 + delta % st.page_count) % st.page_count + 1
+    begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg, page)
     return true
   end
 
@@ -420,7 +436,7 @@ function M.setup(user_opts)
         local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
         rex.session.focus_block { block_id = other.block_id }
       elseif session_id then
-        begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg)
+        begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg, 1)
       end
     end,
   }
@@ -436,17 +452,13 @@ function M.setup(user_opts)
     end,
   }
 
-  -- 供 CLI / 命令面板翻页的动作
   rex.action {
     name = "focus_visible_pane_page",
     title = "Focus Visible Pane: Switch Page",
-    description = "Switch to the next or previous page of visible pane labels",
     category = "Pane",
-    keywords = "focus visible pane page next previous",
     args = { delta = "number?" },
     run = function(ctx, args)
-      local delta = args and args.delta or 1
-      handle_page_key(ctx, delta)
+      handle_page_key(ctx, args.delta or 1)
     end,
   }
 
@@ -466,43 +478,31 @@ function M.setup(user_opts)
     rex.bind(cfg.key, "focus_visible_pane")
   end
 
+  local bound = { [cfg.key:lower()] = true, escape = true, esc = true, ["ctrl+c"] = true }
   -- 绑定候选单键拦截函数（未激活选择时 return false 直接透传给终端）
-  local bound_keys = {}
   for _, ch in ipairs(char_list) do
     local lower = ch:lower()
     local pick_fn = function(ctx)
       return handle_pick_key(ctx, ch)
     end
+    bound[lower] = true
     rex.bind(lower, pick_fn)
-    bound_keys[lower] = true
     if lower ~= ch then
-      local shifted = "shift+" .. lower
-      rex.bind(shifted, pick_fn)
-      bound_keys[shifted] = true
+      bound["shift+" .. lower] = true
+      rex.bind("shift+" .. lower, pick_fn)
     end
   end
 
-  -- 绑定翻页快捷键拦截函数（未激活或仅单页时 return false 直接透传）
-  local function bind_page_key(page_key, delta)
-    if type(page_key) ~= "string" or page_key == "" then
-      return
+  -- 优先保留已有的触发、选屏和取消键。
+  local function bind_page_key(key, delta)
+    local name = key:lower()
+    if key ~= "" and not bound[name] then
+      bound[name] = true
+      rex.bind(key, function(ctx)
+        return handle_page_key(ctx, delta)
+      end)
     end
-    local normalized = page_key:lower()
-    if bound_keys[normalized] then
-      local msg = string.format("rex-focus-visible-pane: skipping conflicting page key %q", page_key)
-      if type(rex.log) == "table" and type(rex.log.warn) == "function" then
-        rex.log.warn(msg)
-      elseif type(rex.warn) == "function" then
-        rex.warn(msg)
-      end
-      return
-    end
-    bound_keys[normalized] = true
-    rex.bind(page_key, function(ctx)
-      return handle_page_key(ctx, delta)
-    end)
   end
-
   bind_page_key(cfg.next_page_key, 1)
   bind_page_key(cfg.prev_page_key, -1)
 
