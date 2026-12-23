@@ -32,7 +32,7 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 - **Exact kitty `focus_visible_window` flow**
   - **1 visible pane**: no-op.
   - **2 visible panes**: toggles directly to the other pane instantaneously without entering selection mode.
-  - **3+ visible panes**: highlights every visible pane header in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`).
+  - **3+ visible panes**: highlights the pane headers on the current page in reading order (top-to-bottom, left-to-right) with high-contrast badges (`🟠` for the currently focused pane, `🔵` for others) and lets you jump with a **single keypress** (`1`–`9`, `0`). When visible panes exceed the character pool (e.g. 11+ panes), press `Tab` / `Shift+Tab` to switch pages (`[1/2]`, `[2/2]`, ...) so every pane remains keyboard-reachable.
 - **Zero visual clutter & zero Rex config changes**
   - No floating windows or extra pane action bars.
   - No `rex.mode` usage (avoids Rex's delayed key-mode hints overlay).
@@ -42,7 +42,7 @@ Rex currently does not ship a built-in equivalent to kitty's `focus_visible_wind
 - **Layout-aware**
   - Supports nested splits, non-minimized floating panes, and zoomed panes.
 - **Zero typing interference**
-  - Only binds digit keys (`1`–`9`, `0`) plus `Esc` and `Ctrl+C` as passthrough Lua handlers (`return false` when inactive); everyday letter keys (`a`–`z`), `Space`, and `Enter` are never intercepted.
+  - Only binds digit keys (`1`–`9`, `0`), page keys (`Tab`, `Shift+Tab`), and cancel keys (`Esc`, `Ctrl+C`) as passthrough Lua handlers (`return false` when inactive, and `Tab` / `Shift+Tab` also pass through when only 1 page exists); everyday letter keys (`a`–`z`), `Space`, and `Enter` are never intercepted.
 
 ---
 
@@ -103,11 +103,14 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 | --- | --- | --- |
 | Trigger switcher | `Cmd+E` (configurable) | 2 panes: instant toggle; 3+ panes: show numbered headers |
 | Jump to pane | `1` – `9`, `0` | Immediately focus that pane and restore all labels |
+| Switch page (11+ panes) | `Tab` / `Shift+Tab` (configurable) | Cycle forward / backward across pages (`[1/2]`, `[2/2]`, ...) and reset timeout |
 | Cancel selection | `Esc`, `Ctrl+C`, or `Cmd+E` again | Cancel and restore all original pane labels |
 | Manual interaction | Click another pane / direction focus / switch tab | Automatically exit selection mode and restore all labels |
 | Auto-expire | Wait `15s` (configurable) | Automatically exit selection mode and restore all labels |
 
-You can also trigger the action from Rex's **Command Palette** (`Shift+Cmd+P` → `Focus Visible Pane`) or CLI (`rex do focus_visible_pane`).
+You can also trigger the switcher from Rex's **Command Palette** (`Shift+Cmd+P` → `Focus Visible Pane` / `Focus Visible Pane: Switch Page`) or CLI (`rex do focus_visible_pane`, `rex do focus_visible_pane_page`).
+
+Run `rex do focus_visible_pane_page delta=-1` for the previous page. The optional `delta` must be an integer. Trigger, selection and cancel keys take precedence over page keys.
 
 ---
 
@@ -119,6 +122,8 @@ All options are optional. Pass them into `setup({...})` in `~/.config/rex/init.l
 require("rex-focus-visible-pane").setup({
   key = "cmd+e",
   characters = "1234567890",
+  next_page_key = "tab",
+  prev_page_key = "shift+tab",
   skip_when_two = true,
   focused_marker = "🟠",
   normal_marker = "🔵",
@@ -129,7 +134,9 @@ require("rex-focus-visible-pane").setup({
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `key` | `string` | `"cmd+e"` | Shortcut to trigger visible pane switching. Set to `""` to bind manually via `rex.bind`. |
-| `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints. Extend with letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) if you regularly open 10+ splits in one tab. |
+| `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints per page. When visible panes exceed this pool, the switcher paginates them. Add letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) for larger pages. |
+| `next_page_key` | `string` | `"tab"` | Shortcut to advance to the next page when visible panes exceed the number of distinct keys (wraps around and passes through when inactive or on a single page). Set to `""` to disable. |
+| `prev_page_key` | `string` | `"shift+tab"` | Shortcut to move to the previous page when visible panes exceed the number of distinct keys (wraps around and passes through when inactive or on a single page). Set to `""` to disable. |
 | `skip_when_two` | `boolean` | `true` | Immediately switch to the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
 | `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
 | `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |

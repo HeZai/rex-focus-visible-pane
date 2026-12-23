@@ -32,7 +32,7 @@
 - **对齐 kitty `focus_visible_window` 的切换逻辑**
   - **1 个可见分屏**：无操作。
   - **2 个可见分屏**：直接秒切到另一个分屏，不进入编号选择状态。
-  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在各可见分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`），按**单个数字键**（`1`–`9`、`0`）直接切焦点，无需按回车。
+  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在当前页分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`），按**单个数字键**（`1`–`9`、`0`）直接切焦点，无需按回车。当可见分屏数超过单页字符池（如 11+ 个分屏）时，可按 `Tab` / `Shift+Tab` 翻页（标题自动显示 `[1/2]`、`[2/2]` 等），确保任意数量分屏均可纯键盘直达。
 - **零视觉干扰，不改任何 Rex 配置**
   - 不弹出浮动层，彻底没有浮窗顶部操作栏。
   - 不使用 `rex.mode`，不会触发 Rex 延迟 1 秒弹出的按键模式提示框。
@@ -42,7 +42,7 @@
 - **完整感知布局状态**
   - 支持任意嵌套分屏、未最小化的浮动分屏以及分屏放大（Zoom）状态。
 - **不干扰日常打字**
-  - 仅对数字键（`1`–`9`、`0`）及取消键（`Esc`、`Ctrl+C`）注册轻量 Lua 透传函数（未激活选择时直接 `return false` 原样透传给终端）；完全不拦截 `a`–`z`、空格、回车等高频按键。
+  - 仅对数字键（`1`–`9`、`0`）、翻页键（`Tab`、`Shift+Tab`）及取消键（`Esc`、`Ctrl+C`）注册轻量 Lua 透传函数（未激活选择时直接 `return false` 原样透传给终端，仅单页时翻页键同样透传）；完全不拦截 `a`–`z`、空格、回车等高频按键。
 
 ---
 
@@ -103,11 +103,14 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 | --- | --- | --- |
 | 触发分屏切换 | `Cmd+E`（可自定义） | 2 个分屏直接秒切；3+ 分屏显示编号并进入单键选择 |
 | 单键跳到目标分屏 | `1` – `9`、`0` | 立即聚焦对应分屏并无损还原所有分屏标题 |
+| 翻页（11+ 分屏） | `Tab` / `Shift+Tab`（可自定义） | 在多页编号间循环切换（`[1/2]`、`[2/2]` 等）并重置超时计时 |
 | 取消选择 | `Esc`、`Ctrl+C` 或再次按 `Cmd+E` | 取消选择并还原所有分屏原始标题 |
 | 手动切换 | 鼠标点击其他分屏 / 方向键切焦 / 切 Tab | 自动退出选择模式并还原所有分屏原始标题 |
 | 超时自动退出 | 无操作等待 `15` 秒（可配置） | 自动退出选择模式并还原所有分屏原始标题 |
 
-也可以在 Rex 命令面板（`Shift+Cmd+P` → 搜索 `Focus Visible Pane`）或终端通过 `rex do focus_visible_pane` 触发。
+也可以在 Rex 命令面板（`Shift+Cmd+P` → 搜索 `Focus Visible Pane` / `Focus Visible Pane: Switch Page`）或终端通过 `rex do focus_visible_pane`、`rex do focus_visible_pane_page` 触发。
+
+执行 `rex do focus_visible_pane_page delta=-1` 可返回上一页。可选参数 `delta` 必须是整数。翻页键与触发键、候选键或取消键冲突时，优先保留原有按键。
 
 ---
 
@@ -119,6 +122,8 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 require("rex-focus-visible-pane").setup({
   key = "cmd+e",
   characters = "1234567890",
+  next_page_key = "tab",
+  prev_page_key = "shift+tab",
   skip_when_two = true,
   focused_marker = "🟠",
   normal_marker = "🔵",
@@ -129,7 +134,9 @@ require("rex-focus-visible-pane").setup({
 | 选项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `key` | `string` | `"cmd+e"` | 触发快捷键。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
-| `characters` | `string` | `"1234567890"` | 候选单键字符顺序。若单 Tab 常超过 10 个分屏，可扩展为 `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`。 |
+| `characters` | `string` | `"1234567890"` | 每页候选单键字符顺序。分屏数超出时自动分页。也可扩展为 `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"` 以增大单页容量。 |
+| `next_page_key` | `string` | `"tab"` | 超过单页字符数时切换到下一页的快捷键（循环翻页，未激活或仅单页时透传）。设为 `""` 可禁用。 |
+| `prev_page_key` | `string` | `"shift+tab"` | 超过单页字符数时切换到上一页的快捷键（循环翻页，未激活或仅单页时透传）。设为 `""` 可禁用。 |
 | `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接秒切（对齐 kitty）；设为 `false` 则 2 分屏也显示编号。 |
 | `focused_marker` | `string` | `"🟠"` | 当前焦点分屏的标题栏高亮图标。 |
 | `normal_marker` | `string` | `"🔵"` | 其他可见分屏的标题栏高亮图标。 |

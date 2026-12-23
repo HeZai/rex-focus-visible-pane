@@ -28,6 +28,8 @@ local KEYCAP = {
 local DEFAULTS = {
   key = "cmd+e",
   characters = "1234567890",
+  next_page_key = "tab",
+  prev_page_key = "shift+tab",
   -- 仅 2 个可见分屏时直接切换，不进入编号选择（对齐 kitty focus_visible_window）
   skip_when_two = true,
   -- 焦点分屏与非焦点分屏的颜色标识
@@ -202,11 +204,11 @@ local function truncate_label(text)
 end
 
 -- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
-local function format_badge_label(ch, orig_label, is_focused, cfg)
+local function format_badge_label(ch, orig_label, is_focused, cfg, page_tag)
   local marker = is_focused and cfg.focused_marker or cfg.normal_marker
   local badge = KEYCAP[ch] or ("【" .. ch .. "】")
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
-  local label = string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix)
+  local label = string.format("%s %s 【 %s 】%s ━━━%s", marker, badge, ch, page_tag, suffix)
   return truncate_label(label)
 end
 
@@ -273,7 +275,7 @@ local function start_watcher(session_id, snapshot)
 end
 
 -- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
-local function begin_selection(session_id, win, panes, revision, chars, cfg)
+local function begin_selection(session_id, win, panes, revision, chars, cfg, page)
   local labels, block_count = {}, 0
   for _, layer in ipairs(win.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
@@ -283,13 +285,16 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
   end
 
   local targets = {}
-  for i = 1, math.min(#panes, #chars) do
-    local id, ch = panes[i].block_id, chars[i]
+  local page_count = math.ceil(#panes / #chars)
+  local page_tag = page_count > 1 and string.format(" [%d/%d]", page, page_count) or ""
+  local offset = (page - 1) * #chars
+  for i = 1, math.min(#panes - offset, #chars) do
+    local id, ch = panes[offset + i].block_id, chars[i]
     local label = labels[id] or ""
     targets[ch] = { block_id = id, label = label }
     local res = rex.session.set_block_label {
       block_id = id,
-      label = format_badge_label(ch, label, id == win.focused_block_id, cfg),
+      label = format_badge_label(ch, label, id == win.focused_block_id, cfg, page_tag),
     }
     if res and res.revision then
       revision = math.max(revision, res.revision)
@@ -298,7 +303,16 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg)
 
   token_seq = token_seq + 1
   local now = os.time()
-  local st = { started_at = now, token = now .. "-" .. token_seq, targets = targets }
+  local st = {
+    started_at = now,
+    token = now .. "-" .. token_seq,
+    targets = targets,
+    page = page,
+    page_count = page_count,
+    window_id = win.window_id,
+    focused_block_id = win.focused_block_id,
+    pane_count = #panes,
+  }
   pending_by_session[session_id] = st
   st.watcher = start_watcher(session_id, {
     revision = revision,
@@ -336,6 +350,10 @@ function M.setup(user_opts)
   local cfg = merge_config(user_opts)
   local char_list = parse_characters(cfg.characters)
 
+  local function expired(st)
+    return cfg.timeout > 0 and os.time() - st.started_at > cfg.timeout
+  end
+
   local function handle_pick_key(ctx, wanted_char, expected_token)
     local session_id = ctx and ctx.session_id
     local st = pending_by_session[session_id]
@@ -344,15 +362,45 @@ function M.setup(user_opts)
       return false
     end
 
-    local expired = cfg.timeout > 0 and os.time() - st.started_at > cfg.timeout
+    local timed_out = expired(st)
     cleanup_session(session_id, st)
-    if expired then
+    if timed_out then
       return false
     end
     local target = st.targets[wanted_char]
     if target then
       rex.session.focus_block { session_id = session_id, block_id = target.block_id }
     end
+    return true
+  end
+
+  local function handle_page_key(ctx, delta)
+    local session_id = ctx.session_id
+    local st = pending_by_session[session_id]
+    if not st or st.page_count == 1 then
+      return false
+    end
+    if delta % 1 ~= 0 then
+      error("focus_visible_pane_page: delta must be an integer", 0)
+    end
+
+    -- 翻页时先还原旧页，再为新页启动独立计时。旧监听的 token 无法取消新页。
+    local timed_out = expired(st)
+    cleanup_session(session_id, st)
+    if timed_out then
+      return false
+    end
+    local view = rex.session.view {}
+    local win = find_active_window(view)
+    if not win or win.window_id ~= st.window_id or win.focused_block_id ~= st.focused_block_id then
+      return false
+    end
+    local panes = visible_panes(win)
+    if #panes ~= st.pane_count then
+      return false
+    end
+    local page = (st.page - 1 + delta % st.page_count) % st.page_count + 1
+    begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg, page)
     return true
   end
 
@@ -388,7 +436,7 @@ function M.setup(user_opts)
         local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
         rex.session.focus_block { block_id = other.block_id }
       elseif session_id then
-        begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg)
+        begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg, 1)
       end
     end,
   }
@@ -401,6 +449,16 @@ function M.setup(user_opts)
     args = { key = "string" },
     run = function(ctx, args)
       handle_pick_key(ctx, (args.key or ""):upper())
+    end,
+  }
+
+  rex.action {
+    name = "focus_visible_pane_page",
+    title = "Focus Visible Pane: Switch Page",
+    category = "Pane",
+    args = { delta = "number?" },
+    run = function(ctx, args)
+      handle_page_key(ctx, args.delta or 1)
     end,
   }
 
@@ -420,17 +478,33 @@ function M.setup(user_opts)
     rex.bind(cfg.key, "focus_visible_pane")
   end
 
+  local bound = { [cfg.key:lower()] = true, escape = true, esc = true, ["ctrl+c"] = true }
   -- 绑定候选单键拦截函数（未激活选择时 return false 直接透传给终端）
   for _, ch in ipairs(char_list) do
     local lower = ch:lower()
     local pick_fn = function(ctx)
       return handle_pick_key(ctx, ch)
     end
+    bound[lower] = true
     rex.bind(lower, pick_fn)
     if lower ~= ch then
+      bound["shift+" .. lower] = true
       rex.bind("shift+" .. lower, pick_fn)
     end
   end
+
+  -- 优先保留已有的触发、选屏和取消键。
+  local function bind_page_key(key, delta)
+    local name = key:lower()
+    if key ~= "" and not bound[name] then
+      bound[name] = true
+      rex.bind(key, function(ctx)
+        return handle_page_key(ctx, delta)
+      end)
+    end
+  end
+  bind_page_key(cfg.next_page_key, 1)
+  bind_page_key(cfg.prev_page_key, -1)
 
   -- 绑定取消键拦截函数（未激活选择时 return false 直接透传给终端，不影响 Vim Esc / Ctrl+C）
   local cancel_fn = function(ctx)
