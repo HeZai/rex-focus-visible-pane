@@ -12,6 +12,7 @@ end
 
 check("", prefix)
 check("zsh", prefix .. "  zsh")
+check("中\0文\n\127\194\133🚀", prefix .. "  中文🚀", { focused_marker = "\t🟠\r" })
 local room = 120 - #prefix - 2
 for n = room - 1, room do
   check(("a"):rep(n), prefix .. "  " .. ("a"):rep(n))

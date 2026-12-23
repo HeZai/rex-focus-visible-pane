@@ -8,7 +8,7 @@
 --      同时按需拉起短生命周期事件监听：手动点击其他分屏、方向键切焦点、切 Tab、
 --      布局变更或超时均自动退出选择模式并无损还原所有分屏原标题。
 
-local M = {}
+local M = { version = "0.1.0" }
 
 -- 数字键帽图标（1~9, 0），在浅色与深色主题标题栏下均有高辨识度
 local KEYCAP = {
@@ -41,10 +41,19 @@ local DEFAULTS = {
   timeout = 15,
 }
 
--- 运行时会话状态缓存（按 session_id 隔离）
+-- 本机配置也会处理远程会话。不同服务器可能使用相同的会话 ID。
 local pending_by_session = {}
 local token_seq = 0
-local cached_rex_bin = nil
+
+local function session_key(server, session_id)
+  return server and session_id and (server .. "\0" .. session_id) or session_id
+end
+
+local function warn(message, err)
+  -- Rex Server 1.0.1 前台运行时，rex.log 的消息未出现在服务日志中。
+  local detail = tostring(err):gsub("%c+", " ")
+  io.stderr:write("rex-focus-visible-pane: " .. message .. " (" .. detail .. ")\n")
+end
 
 -- 先校验所有选项，再注册动作和按键。显式传入的 false 需要保留。
 local function merge_config(opts)
@@ -92,32 +101,34 @@ local function parse_characters(chars)
   return list
 end
 
--- 定位本机 rex CLI 路径（仅首次探测并缓存）
+-- 加载插件时定位一次，避免首次选屏时同步启动 rex version。
 local function resolve_rex_bin()
-  if cached_rex_bin ~= nil then
-    return cached_rex_bin
+  local candidates = {}
+  local bin_dir = os.getenv("REX_BIN_DIR")
+  if bin_dir and bin_dir ~= "" then
+    table.insert(candidates, bin_dir .. "/rex")
   end
-  local r = rex.exec({ "rex", "version" }, { timeout = 2, stdout = false, stderr = false })
-  if r ~= nil and r.ok then
-    cached_rex_bin = "rex"
-    return cached_rex_bin
-  end
-  local home = os.getenv("HOME") or ""
-  local candidates = {
-    home .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
-    "/opt/homebrew/bin/rex",
-    "/usr/local/bin/rex",
-  }
-  for _, path in ipairs(candidates) do
-    local f = io.open(path, "r")
-    if f ~= nil then
-      f:close()
-      cached_rex_bin = path
-      return cached_rex_bin
+  for dir in (os.getenv("PATH") or ""):gmatch("[^:]+") do
+    if dir:sub(1, 1) == "/" then
+      table.insert(candidates, dir .. "/rex")
     end
   end
-  return nil
+  local home = os.getenv("HOME") or ""
+  local bundle = "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app"
+  table.insert(candidates, home .. bundle .. "/Contents/MacOS/rex")
+  table.insert(candidates, "/opt/homebrew/bin/rex")
+  table.insert(candidates, "/usr/local/bin/rex")
+  for _, path in ipairs(candidates) do
+    local f = io.open(path, "r")
+    if f then
+      f:close()
+      return path
+    end
+  end
+  return "rex"
 end
+
+local rex_bin = resolve_rex_bin()
 
 local FULL_RECT = { 0, 0, 1, 1 }
 
@@ -214,7 +225,9 @@ local function format_badge_label(ch, orig_label, is_focused, cfg, page_tag, swa
     ch = "SWAP " .. ch
   end
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
-  local label = string.format("%s %s 【 %s 】%s ━━━%s", marker, badge, ch, page_tag, suffix)
+  local label = marker .. " " .. badge .. " 【 " .. ch .. " 】" .. page_tag .. " ━━━" .. suffix
+  -- 只清理临时标题中的 C0、DEL 和 UTF-8 编码的 C1 控制字符，保留原标题用于还原。
+  label = label:gsub("[%z\1-\31\127]", ""):gsub("\194[\128-\159]", "")
   return truncate_label(label)
 end
 
@@ -223,7 +236,21 @@ local WATCH_SCRIPT = [[
 local start = rex.args
 
 local function cancel()
-  rex.invoke("focus_visible_pane_cancel", { token = start.token })
+  if start.targets then
+    -- 远端没有加载本机的动作，在当前会话还原后再通知本机释放选择状态。
+    for _, target in pairs(start.targets) do
+      local _, err = rex.session.set_block_label(target)
+      if err then
+        io.stderr:write("Error: 还原远程分屏标题失败: " .. err .. "\n")
+      end
+    end
+    print("restored")
+  else
+    local _, err = rex.invoke("focus_visible_pane_cancel", { token = start.token })
+    if err then
+      io.stderr:write("Error: 取消分屏选择失败: " .. err .. "\n")
+    end
+  end
   rex.stop(0)
 end
 
@@ -266,22 +293,53 @@ end
 check_view()
 ]]
 
-local function start_watcher(session_id, snapshot)
-  local rex_bin = resolve_rex_bin()
-  if not rex_bin then
-    return
+local function start_watcher(st, snapshot)
+  local cmd = { rex_bin, "do", "-s", st.session_id, "-e", WATCH_SCRIPT, "--args", "-" }
+  local opts = { detach = true, stdout = false }
+  opts.stderr = function(message)
+    -- 正常启动时 rex do 也会向标准错误输出监听状态。
+    if pending_by_session[st.key] == st and message:find("Error:", 1, true) then
+      warn("分屏监听出错", message)
+    end
   end
-  local cmd = { rex_bin, "do", "-s", session_id, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) }
+  if st.server then
+    table.insert(cmd, 2, "-S")
+    table.insert(cmd, 3, st.server)
+    snapshot.targets = st.targets
+    -- 远端脚本仅在还原结束后写标准输出，旧页的回调不能清除新页。
+    opts.stdout = function()
+      if pending_by_session[st.key] == st then
+        pending_by_session[st.key] = nil
+      end
+    end
+  end
+  -- 快照可能包含原标题，只通过标准输入传递。
+  opts.stdin = rex.json.encode(snapshot)
   -- 禁用超时时仍需监听手动切焦、切换标签页和关闭分屏。
   if snapshot.timeout > 0 then
     table.insert(cmd, "--for")
     table.insert(cmd, math.ceil(snapshot.timeout + 2) .. "s")
   end
-  return rex.exec.start(cmd, { detach = true, stdout = false, stderr = false })
+  return rex.exec.start(cmd, opts)
+end
+
+local function restore_labels(session_id, targets)
+  for _, target in pairs(targets) do
+    local _, err = rex.session.set_block_label {
+      session_id = session_id,
+      block_id = target.block_id,
+      label = target.label,
+    }
+    if err then
+      warn("还原分屏标题失败", err)
+    end
+  end
 end
 
 -- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
-local function begin_selection(session_id, win, panes, revision, chars, cfg, page, swap)
+local function begin_selection(ctx, view, win, panes, chars, cfg, page, swap)
+  local session_id = ctx.session_id or view.session_id
+  local revision = view.revision or 0
   local labels, block_count = {}, 0
   for _, layer in ipairs(win.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
@@ -297,11 +355,16 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg, pag
   for i = 1, math.min(#panes - offset, #chars) do
     local id, ch = panes[offset + i].block_id, chars[i]
     local label = labels[id] or ""
-    targets[ch] = { block_id = id, label = label }
-    local res = rex.session.set_block_label {
+    local res, err = rex.session.set_block_label {
       block_id = id,
       label = format_badge_label(ch, label, id == win.focused_block_id, cfg, page_tag, swap),
     }
+    if err then
+      warn("设置分屏编号失败", err)
+      restore_labels(session_id, targets)
+      return
+    end
+    targets[ch] = { block_id = id, label = label }
     if res and res.revision then
       revision = math.max(revision, res.revision)
     end
@@ -310,6 +373,9 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg, pag
   token_seq = token_seq + 1
   local now = os.time()
   local st = {
+    session_id = session_id,
+    server = ctx.server,
+    key = session_key(ctx.server, session_id),
     started_at = now,
     token = now .. "-" .. token_seq,
     targets = targets,
@@ -320,8 +386,8 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg, pag
     focused_block_id = win.focused_block_id,
     pane_count = #panes,
   }
-  pending_by_session[session_id] = st
-  st.watcher = start_watcher(session_id, {
+  pending_by_session[st.key] = st
+  local watcher, err = start_watcher(st, {
     revision = revision,
     window_id = win.window_id,
     focused_block_id = win.focused_block_id,
@@ -330,17 +396,18 @@ local function begin_selection(session_id, win, panes, revision, chars, cfg, pag
     token = st.token,
     timeout = cfg.timeout,
   })
+  if not watcher then
+    pending_by_session[st.key] = nil
+    warn("启动分屏监听失败", err)
+    restore_labels(session_id, targets)
+    return
+  end
+  st.watcher = watcher
 end
 
-local function cleanup_session(session_id, st)
-  pending_by_session[session_id] = nil
-  for _, target in pairs(st.targets) do
-    rex.session.set_block_label {
-      session_id = session_id,
-      block_id = target.block_id,
-      label = target.label,
-    }
-  end
+local function cleanup_session(st)
+  pending_by_session[st.key] = nil
+  restore_labels(st.session_id, st.targets)
 
   -- 监听进程也会发起取消。过早终止它会中断当前请求，导致部分标题未还原。
   local watcher = st.watcher
@@ -387,32 +454,31 @@ function M.setup(user_opts)
   end
 
   local function expired(st)
-    return cfg.timeout > 0 and os.time() - st.started_at > cfg.timeout
+    -- 进程启动后也可能因连接失败而退出，失效的选择不能消费后续按键。
+    return (cfg.timeout > 0 and os.time() - st.started_at > cfg.timeout) or (st.watcher and not st.watcher:running())
   end
 
   local function handle_pick_key(ctx, wanted_char, expected_token)
-    local session_id = ctx and ctx.session_id
-    local st = pending_by_session[session_id]
+    local st = pending_by_session[session_key(ctx.server, ctx.session_id)]
     -- 无选择时透传按键，过期监听进程的取消请求不能影响新的选择。
     if not st or (expected_token and expected_token ~= "" and st.token ~= expected_token) then
       return false
     end
 
     local timed_out = expired(st)
-    cleanup_session(session_id, st)
+    cleanup_session(st)
     if timed_out then
       return false
     end
     local target = st.targets[wanted_char]
     if target then
-      select_pane(session_id, st.focused_block_id, target.block_id, st.swap)
+      select_pane(st.session_id, st.focused_block_id, target.block_id, st.swap)
     end
     return true
   end
 
   local function handle_page_key(ctx, delta)
-    local session_id = ctx.session_id
-    local st = pending_by_session[session_id]
+    local st = pending_by_session[session_key(ctx.server, ctx.session_id)]
     if not st or st.page_count == 1 then
       return false
     end
@@ -422,7 +488,7 @@ function M.setup(user_opts)
 
     -- 翻页时先还原旧页，再为新页启动独立计时。旧监听的 token 无法取消新页。
     local timed_out = expired(st)
-    cleanup_session(session_id, st)
+    cleanup_session(st)
     if timed_out then
       return false
     end
@@ -436,7 +502,7 @@ function M.setup(user_opts)
       return false
     end
     local page = (st.page - 1 + delta % st.page_count) % st.page_count + 1
-    begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg, page, st.swap)
+    begin_selection(ctx, view, win, panes, char_list, cfg, page, st.swap)
     return true
   end
 
@@ -447,9 +513,9 @@ function M.setup(user_opts)
     end
 
     local session_id = ctx.session_id or view.session_id
-    local st = pending_by_session[session_id]
+    local st = pending_by_session[session_key(ctx.server, session_id)]
     if st then
-      cleanup_session(session_id, st)
+      cleanup_session(st)
       return
     end
 
@@ -465,7 +531,7 @@ function M.setup(user_opts)
       local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
       select_pane(session_id, win.focused_block_id, other.block_id, swap)
     elseif session_id then
-      begin_selection(session_id, win, panes, view.revision or 0, char_list, cfg, 1, swap)
+      begin_selection(ctx, view, win, panes, char_list, cfg, 1, swap)
     end
   end
 

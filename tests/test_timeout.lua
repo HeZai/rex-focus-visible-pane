@@ -14,7 +14,7 @@ for _, seconds in ipairs { 0, 0.5, 15, 150 } do
   local events, timer = {}
   local api = {
     args = w.args,
-    session = rex.session,
+    session = s.api.session,
     invoke = s.run,
     stop = function() end,
     on = function(name, fn)
