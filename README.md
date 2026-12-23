@@ -4,6 +4,7 @@
 
 **Kitty-style `focus_visible_window` (`Cmd+E`) single-key pane switching for [Rex](https://www.superlogical.com/rex) — written in 100% pure Rex Lua.**
 
+[![v0.1.0](https://img.shields.io/badge/version-0.1.0-00875a?style=flat-square)](./init.lua)
 [![Rex](https://img.shields.io/badge/Rex-Lua%20Extension-1e66f5?style=flat-square)](https://www.superlogical.com/rex/docs)
 [![Lua](https://img.shields.io/badge/Lua-5.1-2C2D72?style=flat-square&logo=lua&logoColor=white)](https://www.superlogical.com/rex/docs/reference/lua)
 [![Zero Config](https://img.shields.io/badge/Rex%20Settings-Zero%20Changes-fe640b?style=flat-square)](#why-this-design)

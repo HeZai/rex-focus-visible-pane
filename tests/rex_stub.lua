@@ -7,10 +7,10 @@ return function(count, opts, title)
     layout = layout and { split = { before = layout, after = pane } } or pane
   end
   local win = { window_id = "w", focused_block_id = 1, layers = { { kind = "tiled", blocks = blocks, layout = layout } } }
-  local state = { keys = {}, blocks = blocks, win = win }
-  local actions = {}
   local ctx = { session_id = "s" }
-  _G.rex = {
+  local state = { keys = {}, blocks = blocks, win = win, ctx = ctx, warnings = {} }
+  local actions = {}
+  state.api = {
     action = function(spec)
       actions[spec.name] = spec.run
     end,
@@ -24,14 +24,16 @@ return function(count, opts, title)
       end,
       set_block_label = function(args)
         blocks[args.block_id].label = args.label
+        return { revision = 1 }
       end,
       focus_block = function(args)
         win.focused_block_id = args.block_id
       end,
     },
-    exec = setmetatable({
-      start = function(cmd)
-        local watcher = { cmd = cmd, args = state.snapshot }
+    -- 不提供同步调用，防止选屏路径再引入阻塞式 CLI 探测。
+    exec = {
+      start = function(cmd, options)
+        local watcher = { cmd = cmd, args = state.snapshot, options = options }
         function watcher.running()
           return not watcher.stopped
         end
@@ -42,11 +44,7 @@ return function(count, opts, title)
         state.watcher = watcher
         return watcher
       end,
-    }, {
-      __call = function()
-        return { ok = true }
-      end,
-    }),
+    },
     json = {
       encode = function(snapshot)
         state.snapshot = snapshot
@@ -54,7 +52,14 @@ return function(count, opts, title)
       end,
     },
   }
-  dofile("init.lua").setup(opts)
+  local stderr = {}
+  function stderr.write(_, message)
+    table.insert(state.warnings, message)
+  end
+  local plugin = assert(loadfile("init.lua"))
+  local env = { rex = state.api, io = { open = io.open, stderr = stderr } }
+  setfenv(plugin, setmetatable(env, { __index = _G }))
+  plugin().setup(opts)
   function state.run(name, args)
     return actions[name](ctx, args or {})
   end
