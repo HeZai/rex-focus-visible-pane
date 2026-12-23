@@ -29,10 +29,10 @@
 
 ## 核心特性
 
-- **对齐 kitty `focus_visible_window` 与 `swap_with_window` 的交互逻辑**
+- **对齐 kitty `focus_visible_window` 的切换逻辑**
   - **1 个可见分屏**：无操作。
-  - **2 个可见分屏**：直接秒切焦点或秒交换另一个分屏，不进入编号选择状态。
-  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在各可见分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`，交换模式使用 `🔄` 与 `SWAP` 标识），按**单个数字键**（`1`–`9`、`0`）直接切焦点或交换分屏，无需按回车。
+  - **2 个可见分屏**：直接秒切到另一个分屏，不进入编号选择状态。
+  - **3 个及以上可见分屏**：按视觉阅读顺序（从上到下、从左到右）在当前页分屏标题栏临时展示高对比度彩色编号（当前焦点分屏 `🟠`，其余分屏 `🔵`），按**单个数字键**（`1`–`9`、`0`）直接切焦点，无需按回车。当可见分屏数超过单页字符池（如 11+ 个分屏）时，可按 `Tab` / `Shift+Tab` 翻页（标题自动显示 `[1/2]`、`[2/2]` 等），确保任意数量分屏均可纯键盘直达。
 - **零视觉干扰，不改任何 Rex 配置**
   - 不弹出浮动层，彻底没有浮窗顶部操作栏。
   - 不使用 `rex.mode`，不会触发 Rex 延迟 1 秒弹出的按键模式提示框。
@@ -42,7 +42,7 @@
 - **完整感知布局状态**
   - 支持任意嵌套分屏、未最小化的浮动分屏以及分屏放大（Zoom）状态。
 - **不干扰日常打字**
-  - 仅对数字键（`1`–`9`、`0`）及取消键（`Esc`、`Ctrl+C`）注册轻量 Lua 透传函数（未激活选择时直接 `return false` 原样透传给终端）；完全不拦截 `a`–`z`、空格、回车等高频按键。
+  - 仅对数字键（`1`–`9`、`0`）、翻页键（`Tab`、`Shift+Tab`）及取消键（`Esc`、`Ctrl+C`）注册轻量 Lua 透传函数（未激活选择时直接 `return false` 原样透传给终端，仅单页时翻页键同样透传）；完全不拦截 `a`–`z`、空格、回车等高频按键。
 
 ---
 
@@ -102,13 +102,16 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 | 操作 | 快捷键 / 触发方式 | 行为说明 |
 | --- | --- | --- |
 | 触发分屏切换 | `Cmd+E`（可自定义） | 2 个分屏直接秒切；3+ 分屏显示编号并进入单键选择 |
-| 触发分屏交换 | 可选 `swap_key` / 命令面板 / CLI | 2 个分屏直接秒交换；3+ 分屏显示 `SWAP` 编号并进入单键交换 |
-| 单键切换 / 交换 | `1` – `9`、`0` | 立即聚焦或与对应分屏交换位置，并无损还原所有分屏标题 |
-| 取消选择 | `Esc`、`Ctrl+C`、再次按触发键或（交换模式下）按当前焦点分屏编号 | 取消选择并还原所有分屏原始标题 |
+| 触发分屏交换 | 可选的 `swap_key`、命令面板或 CLI | 两屏直接交换。多屏显示带 `🔄 SWAP` 标记的编号，可翻页 |
+| 单键切换或交换 | `1` – `9`、`0` | 切换焦点或交换位置，并还原标题。交换时焦点跟随原分屏，选择自身会取消交换 |
+| 翻页（11+ 分屏） | `Tab` / `Shift+Tab`（可自定义） | 在多页编号间循环切换（`[1/2]`、`[2/2]` 等）并重置超时计时 |
+| 取消选择 | `Esc`、`Ctrl+C` 或再次按 `Cmd+E` | 取消选择并还原所有分屏原始标题 |
 | 手动切换 | 鼠标点击其他分屏 / 方向键切焦 / 切 Tab | 自动退出选择模式并还原所有分屏原始标题 |
 | 超时自动退出 | 无操作等待 `15` 秒（可配置） | 自动退出选择模式并还原所有分屏原始标题 |
 
-也可以在 Rex 命令面板（`Shift+Cmd+P` → 搜索 `Focus Visible Pane` 或 `Swap Visible Pane`）或终端通过 `rex do focus_visible_pane` / `rex do swap_visible_pane` 触发。
+也可以在 Rex 命令面板（`Shift+Cmd+P` → 搜索 `Focus Visible Pane` / `Focus Visible Pane: Switch Page`）或终端通过 `rex do focus_visible_pane`、`rex do focus_visible_pane_page` 触发。
+
+通过命令面板的 `Swap Visible Pane` 或 `rex do swap_visible_pane` 交换分屏。执行 `rex do focus_visible_pane_page delta=-1` 可返回上一页。可选参数 `delta` 必须是整数。翻页键与触发键、候选键或取消键冲突时，优先保留原有按键。
 
 ---
 
@@ -121,6 +124,8 @@ require("rex-focus-visible-pane").setup({
   key = "cmd+e",
   swap_key = "",
   characters = "1234567890",
+  next_page_key = "tab",
+  prev_page_key = "shift+tab",
   skip_when_two = true,
   focused_marker = "🟠",
   normal_marker = "🔵",
@@ -131,14 +136,18 @@ require("rex-focus-visible-pane").setup({
 
 | 选项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `key` | `string` | `"cmd+e"` | 触发分屏切换的快捷键。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
-| `swap_key` | `string` | `""` | 可选：触发 `swap_visible_pane` 的快捷键（如 `"cmd+shift+e"`）。默认留空避免快捷键冲突，也可通过命令面板、CLI 或 `rex.bind` 触发。 |
-| `characters` | `string` | `"1234567890"` | 候选单键字符顺序。若单 Tab 常超过 10 个分屏，可扩展为 `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`。 |
-| `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接秒切/秒交换（对齐 kitty）；设为 `false` 则 2 分屏也显示编号。 |
+| `key` | `string` | `"cmd+e"` | 触发快捷键。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
+| `swap_key` | `string` | `""` | 交换快捷键，例如 `"cmd+shift+e"`。默认不绑定。请避开切换、编号和取消键。 |
+| `characters` | `string` | `"1234567890"` | 每页候选单键字符顺序。分屏数超出时自动分页。也可扩展为 `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"` 以增大单页容量。 |
+| `next_page_key` | `string` | `"tab"` | 超过单页字符数时切换到下一页的快捷键（循环翻页，未激活或仅单页时透传）。设为 `""` 可禁用。 |
+| `prev_page_key` | `string` | `"shift+tab"` | 超过单页字符数时切换到上一页的快捷键（循环翻页，未激活或仅单页时透传）。设为 `""` 可禁用。 |
+| `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接切换或交换。设为 `false` 则 2 分屏也显示编号。 |
 | `focused_marker` | `string` | `"🟠"` | 当前焦点分屏的标题栏高亮图标。 |
-| `normal_marker` | `string` | `"🔵"` | 切换模式下其他可见分屏的标题栏高亮图标。 |
-| `swap_marker` | `string` | `"🔄"` | 交换模式下各可见分屏的标题栏高亮图标。 |
-| `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。 |
+| `normal_marker` | `string` | `"🔵"` | 切换时其他可见分屏的标题栏高亮图标。 |
+| `swap_marker` | `string` | `"🔄"` | 交换模式下的分屏标记。 |
+| `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。设为 `0` 可禁用自动超时，或设为更大的正数（如 `150`）以延长超时时间。 |
+
+编辑后可用 `rex config check` 检查。未知选项、类型错误、负数或非有限的超时值会触发配置错误。`characters` 至少包含一个 Rex 支持的可打印 ASCII 单键，不能包含空格。字母不区分大小写，重复键只计一次。
 
 ---
 
@@ -161,7 +170,7 @@ require("rex-focus-visible-pane").setup({
 ## 注意事项
 
 - **标题栏可见性**：编号展示在各分屏的标题栏（Pane Header）中，因此需要保持 Rex 分屏标题栏未全局隐藏。
-- **点击当前原本已聚焦的分屏**：如果激活编号后鼠标点击的仍是当前已聚焦的同一个分屏，Rex 服务端不会产生焦点变化事件；此时按 `Esc` / `Cmd+E` 可立即退出，或等待 `timeout` 自动恢复。
+- **点击当前原本已聚焦的分屏**：如果激活编号后鼠标点击的仍是当前已聚焦的同一个分屏，Rex 服务端不会产生焦点变化事件；此时按 `Esc`、`Ctrl+C` 或 `Cmd+E` 可立即退出，或等待 `timeout` 自动恢复（当 `timeout = 0` 时，请手动按 `Esc`、`Ctrl+C` 或 `Cmd+E` 退出）。
 
 ---
 
