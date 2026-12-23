@@ -42,36 +42,41 @@ local pending_by_session = {}
 local token_seq = 0
 local cached_rex_bin = nil
 
--- 规范化超时秒数：非数字或非有限数回退默认值，<= 0 统一为 0（禁用自动超时）。
-local function normalize_timeout(value)
-  if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
-    return DEFAULTS.timeout
-  end
-  if value <= 0 then
-    return 0
-  end
-  return value
-end
-
--- 只合并已知配置，保留显式传入的 false（例如 skip_when_two）。
-local function merge_config(user_opts)
-  if type(user_opts) ~= "table" then
+-- 先校验所有选项，再注册动作和按键。显式传入的 false 需要保留。
+local function merge_config(opts)
+  if opts == nil then
     return DEFAULTS
   end
+  if type(opts) ~= "table" then
+    error("rex-focus-visible-pane: setup options must be a table", 0)
+  end
+  for key in pairs(opts) do
+    if DEFAULTS[key] == nil then
+      error("rex-focus-visible-pane: unknown setup option '" .. tostring(key) .. "'", 0)
+    end
+  end
+
   local cfg = {}
   for key, default in pairs(DEFAULTS) do
-    local value = user_opts[key]
+    local value = opts[key]
     if value == nil then
       value = default
+    elseif type(value) ~= type(default) then
+      error(("rex-focus-visible-pane: option '%s' must be a %s"):format(key, type(default)), 0)
     end
     cfg[key] = value
   end
-  cfg.timeout = normalize_timeout(cfg.timeout)
+  if not (cfg.timeout >= 0 and cfg.timeout < math.huge) then
+    error("rex-focus-visible-pane: option 'timeout' must be a finite number >= 0", 0)
+  end
   return cfg
 end
 
--- 将字符集拆分为去重后的大写单字符列表
+-- 每个候选键只占一个字节。具体标点键是否可绑定由 Rex 校验。
 local function parse_characters(chars)
+  if chars == "" or chars:find("[^!-~]") then
+    error("rex-focus-visible-pane: option 'characters' must contain printable ASCII keys without spaces", 0)
+  end
   local list = {}
   local seen = {}
   for ch in chars:upper():gmatch(".") do
@@ -180,12 +185,29 @@ local function visible_panes(win)
   return panes
 end
 
+-- 标题最多保留 120 字节。若省略号前的边界落在字符内部，回退到该字符的首字节。
+local function truncate_label(text)
+  if #text <= 120 then
+    return text
+  end
+  local next_byte = 120 - #"…" + 1
+  while next_byte > 1 do
+    local b = text:byte(next_byte)
+    if b < 0x80 or b >= 0xC0 then
+      break
+    end
+    next_byte = next_byte - 1
+  end
+  return text:sub(1, next_byte - 1) .. "…"
+end
+
 -- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
 local function format_badge_label(ch, orig_label, is_focused, cfg)
   local marker = is_focused and cfg.focused_marker or cfg.normal_marker
   local badge = KEYCAP[ch] or ("【" .. ch .. "】")
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
-  return string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
+  local label = string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix)
+  return truncate_label(label)
 end
 
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
@@ -236,43 +258,22 @@ end
 check_view()
 ]]
 
-local function stop_watcher(watcher)
-  if not watcher then
-    return
-  end
-  pcall(function()
-    if watcher:running() then
-      watcher:kill("SIGTERM")
-    end
-  end)
-end
-
 local function start_watcher(session_id, snapshot)
   local rex_bin = resolve_rex_bin()
   if not rex_bin then
     return
   end
-  local cmd = { rex_bin, "do", "-s", session_id }
+  local cmd = { rex_bin, "do", "-s", session_id, "-e", WATCH_SCRIPT, "--args", rex.json.encode(snapshot) }
+  -- 禁用超时时仍需监听手动切焦、切换标签页和关闭分屏。
   if snapshot.timeout > 0 then
-    local max_for = math.max(2, math.floor(snapshot.timeout + 2)) .. "s"
     table.insert(cmd, "--for")
-    table.insert(cmd, max_for)
+    table.insert(cmd, math.ceil(snapshot.timeout + 2) .. "s")
   end
-  table.insert(cmd, "-e")
-  table.insert(cmd, WATCH_SCRIPT)
-  table.insert(cmd, "--args")
-  table.insert(cmd, rex.json.encode(snapshot))
   return rex.exec.start(cmd, { detach = true, stdout = false, stderr = false })
 end
 
 -- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
 local function begin_selection(session_id, win, panes, revision, chars, cfg)
-  local prior = pending_by_session[session_id]
-  if prior then
-    stop_watcher(prior.watcher)
-    pending_by_session[session_id] = nil
-  end
-
   local labels, block_count = {}, 0
   for _, layer in ipairs(win.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
@@ -321,7 +322,14 @@ local function cleanup_session(session_id, st)
   end
 
   -- 监听进程也会发起取消。过早终止它会中断当前请求，导致部分标题未还原。
-  stop_watcher(st.watcher)
+  local watcher = st.watcher
+  if watcher then
+    pcall(function()
+      if watcher:running() then
+        watcher:kill("SIGTERM")
+      end
+    end)
+  end
 end
 
 function M.setup(user_opts)

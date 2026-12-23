@@ -135,6 +135,8 @@ require("rex-focus-visible-pane").setup({
 | `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |
 | `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. Set to `0` to disable automatic timeout, or increase to a larger positive number (e.g. `150`) to extend it. |
 
+Run `rex config check` after editing. Unknown options, incorrect types and negative or non-finite timeouts cause a configuration error. Use at least one printable ASCII key supported by Rex for `characters`, without spaces. Repeated keys count once, ignoring letter case.
+
 ---
 
 ## Why This Design?

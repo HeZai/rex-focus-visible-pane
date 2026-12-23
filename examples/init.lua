@@ -10,5 +10,5 @@ require("rex-focus-visible-pane").setup()
 --   skip_when_two = true,       -- 仅 2 个可见分屏时直接切换，不显示编号（对齐 kitty）
 --   focused_marker = "🟠",      -- 当前焦点分屏标记
 --   normal_marker = "🔵",       -- 其他可见分屏标记
---   timeout = 15,               -- 无操作自动退出并还原标题的超时秒数（设为 0 禁用自动超时，手动按 Esc / Ctrl+C / cmd+e 退出；也可设为如 150 延长超时）
+--   timeout = 15,               -- 自动退出秒数，设为 0 关闭超时，也可延长到 150
 -- })
