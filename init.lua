@@ -42,24 +42,41 @@ local pending_by_session = {}
 local token_seq = 0
 local cached_rex_bin = nil
 
--- 只合并已知配置，保留显式传入的 false（例如 skip_when_two）。
-local function merge_config(user_opts)
-  if type(user_opts) ~= "table" then
+-- 先校验所有选项，再注册动作和按键。显式传入的 false 需要保留。
+local function merge_config(opts)
+  if opts == nil then
     return DEFAULTS
   end
+  if type(opts) ~= "table" then
+    error("rex-focus-visible-pane: setup options must be a table", 0)
+  end
+  for key in pairs(opts) do
+    if DEFAULTS[key] == nil then
+      error("rex-focus-visible-pane: unknown setup option '" .. tostring(key) .. "'", 0)
+    end
+  end
+
   local cfg = {}
   for key, default in pairs(DEFAULTS) do
-    local value = user_opts[key]
+    local value = opts[key]
     if value == nil then
       value = default
+    elseif type(value) ~= type(default) then
+      error(("rex-focus-visible-pane: option '%s' must be a %s"):format(key, type(default)), 0)
     end
     cfg[key] = value
+  end
+  if not (cfg.timeout >= 0 and cfg.timeout < math.huge) then
+    error("rex-focus-visible-pane: option 'timeout' must be a finite number >= 0", 0)
   end
   return cfg
 end
 
--- 将字符集拆分为去重后的大写单字符列表
+-- 每个候选键只占一个字节。具体标点键是否可绑定由 Rex 校验。
 local function parse_characters(chars)
+  if chars == "" or chars:find("[^!-~]") then
+    error("rex-focus-visible-pane: option 'characters' must contain printable ASCII keys without spaces", 0)
+  end
   local list = {}
   local seen = {}
   for ch in chars:upper():gmatch(".") do
