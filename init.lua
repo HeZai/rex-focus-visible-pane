@@ -168,12 +168,29 @@ local function visible_panes(win)
   return panes
 end
 
+-- 标题最多保留 120 字节。若省略号前的边界落在字符内部，回退到该字符的首字节。
+local function truncate_label(text)
+  if #text <= 120 then
+    return text
+  end
+  local next_byte = 120 - #"…" + 1
+  while next_byte > 1 do
+    local b = text:byte(next_byte)
+    if b < 0x80 or b >= 0xC0 then
+      break
+    end
+    next_byte = next_byte - 1
+  end
+  return text:sub(1, next_byte - 1) .. "…"
+end
+
 -- 生成高醒目分屏标题（限制在 Rex 128 字符上限内）
 local function format_badge_label(ch, orig_label, is_focused, cfg)
   local marker = is_focused and cfg.focused_marker or cfg.normal_marker
   local badge = KEYCAP[ch] or ("【" .. ch .. "】")
   local suffix = orig_label ~= "" and ("  " .. orig_label) or ""
-  return string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix):sub(1, 120)
+  local label = string.format("%s %s 【 %s 】 ━━━%s", marker, badge, ch, suffix)
+  return truncate_label(label)
 end
 
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
