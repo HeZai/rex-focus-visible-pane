@@ -102,7 +102,8 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 | Action | Shortcut / Trigger | Behavior |
 | --- | --- | --- |
 | Trigger switcher | `Cmd+E` (configurable) | 2 panes: instant toggle; 3+ panes: show numbered headers |
-| Jump to pane | `1` – `9`, `0` | Immediately focus that pane and restore all labels |
+| Swap panes | Optional `swap_key`, Command Palette or CLI | Swap two panes immediately. For larger layouts, select a numbered `🔄 SWAP` badge on any page. |
+| Pick a pane | `1` – `9`, `0` | Focus the target or swap positions, then restore labels. Focus follows the original pane during a swap. Picking the same pane cancels the swap. |
 | Switch page (11+ panes) | `Tab` / `Shift+Tab` (configurable) | Cycle forward / backward across pages (`[1/2]`, `[2/2]`, ...) and reset timeout |
 | Cancel selection | `Esc`, `Ctrl+C`, or `Cmd+E` again | Cancel and restore all original pane labels |
 | Manual interaction | Click another pane / direction focus / switch tab | Automatically exit selection mode and restore all labels |
@@ -110,7 +111,7 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 
 You can also trigger the switcher from Rex's **Command Palette** (`Shift+Cmd+P` → `Focus Visible Pane` / `Focus Visible Pane: Switch Page`) or CLI (`rex do focus_visible_pane`, `rex do focus_visible_pane_page`).
 
-Run `rex do focus_visible_pane_page delta=-1` for the previous page. The optional `delta` must be an integer. Trigger, selection and cancel keys take precedence over page keys.
+Choose `Swap Visible Pane` in the Command Palette or run `rex do swap_visible_pane` to swap positions. Run `rex do focus_visible_pane_page delta=-1` for the previous page. The optional `delta` must be an integer. Trigger, selection and cancel keys take precedence over page keys.
 
 ---
 
@@ -121,12 +122,14 @@ All options are optional. Pass them into `setup({...})` in `~/.config/rex/init.l
 ```lua
 require("rex-focus-visible-pane").setup({
   key = "cmd+e",
+  swap_key = "",
   characters = "1234567890",
   next_page_key = "tab",
   prev_page_key = "shift+tab",
   skip_when_two = true,
   focused_marker = "🟠",
   normal_marker = "🔵",
+  swap_marker = "🔄",
   timeout = 15,
 })
 ```
@@ -134,12 +137,14 @@ require("rex-focus-visible-pane").setup({
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `key` | `string` | `"cmd+e"` | Shortcut to trigger visible pane switching. Set to `""` to bind manually via `rex.bind`. |
+| `swap_key` | `string` | `""` | Optional swap shortcut, e.g. `"cmd+shift+e"`. Leave empty to disable. Avoid the focus, selection and cancel keys. |
 | `characters` | `string` | `"1234567890"` | Ordered pool of single-key hints per page. When visible panes exceed this pool, the switcher paginates them. Add letters (e.g. `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"`) for larger pages. |
 | `next_page_key` | `string` | `"tab"` | Shortcut to advance to the next page when visible panes exceed the number of distinct keys (wraps around and passes through when inactive or on a single page). Set to `""` to disable. |
 | `prev_page_key` | `string` | `"shift+tab"` | Shortcut to move to the previous page when visible panes exceed the number of distinct keys (wraps around and passes through when inactive or on a single page). Set to `""` to disable. |
-| `skip_when_two` | `boolean` | `true` | Immediately switch to the other pane when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
+| `skip_when_two` | `boolean` | `true` | Immediately switch focus or swap positions when only 2 panes are visible (matches kitty). Set to `false` to always show numbered labels. |
 | `focused_marker` | `string` | `"🟠"` | Indicator prefix shown on the currently focused pane. |
-| `normal_marker` | `string` | `"🔵"` | Indicator prefix shown on all other visible panes. |
+| `normal_marker` | `string` | `"🔵"` | Indicator for the other panes in focus mode. |
+| `swap_marker` | `string` | `"🔄"` | Badge marker in swap mode. |
 | `timeout` | `number` | `15` | Seconds of inactivity before automatically exiting selection mode and restoring original labels. Set to `0` to disable automatic timeout, or increase to a larger positive number (e.g. `150`) to extend it. |
 
 Run `rex config check` after editing. Unknown options, incorrect types and negative or non-finite timeouts cause a configuration error. Use at least one printable ASCII key supported by Rex for `characters`, without spaces. Repeated keys count once, ignoring letter case.

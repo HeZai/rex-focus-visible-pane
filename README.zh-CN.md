@@ -102,7 +102,8 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 | 操作 | 快捷键 / 触发方式 | 行为说明 |
 | --- | --- | --- |
 | 触发分屏切换 | `Cmd+E`（可自定义） | 2 个分屏直接秒切；3+ 分屏显示编号并进入单键选择 |
-| 单键跳到目标分屏 | `1` – `9`、`0` | 立即聚焦对应分屏并无损还原所有分屏标题 |
+| 触发分屏交换 | 可选的 `swap_key`、命令面板或 CLI | 两屏直接交换。多屏显示带 `🔄 SWAP` 标记的编号，可翻页 |
+| 单键切换或交换 | `1` – `9`、`0` | 切换焦点或交换位置，并还原标题。交换时焦点跟随原分屏，选择自身会取消交换 |
 | 翻页（11+ 分屏） | `Tab` / `Shift+Tab`（可自定义） | 在多页编号间循环切换（`[1/2]`、`[2/2]` 等）并重置超时计时 |
 | 取消选择 | `Esc`、`Ctrl+C` 或再次按 `Cmd+E` | 取消选择并还原所有分屏原始标题 |
 | 手动切换 | 鼠标点击其他分屏 / 方向键切焦 / 切 Tab | 自动退出选择模式并还原所有分屏原始标题 |
@@ -110,7 +111,7 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 
 也可以在 Rex 命令面板（`Shift+Cmd+P` → 搜索 `Focus Visible Pane` / `Focus Visible Pane: Switch Page`）或终端通过 `rex do focus_visible_pane`、`rex do focus_visible_pane_page` 触发。
 
-执行 `rex do focus_visible_pane_page delta=-1` 可返回上一页。可选参数 `delta` 必须是整数。翻页键与触发键、候选键或取消键冲突时，优先保留原有按键。
+通过命令面板的 `Swap Visible Pane` 或 `rex do swap_visible_pane` 交换分屏。执行 `rex do focus_visible_pane_page delta=-1` 可返回上一页。可选参数 `delta` 必须是整数。翻页键与触发键、候选键或取消键冲突时，优先保留原有按键。
 
 ---
 
@@ -121,12 +122,14 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 ```lua
 require("rex-focus-visible-pane").setup({
   key = "cmd+e",
+  swap_key = "",
   characters = "1234567890",
   next_page_key = "tab",
   prev_page_key = "shift+tab",
   skip_when_two = true,
   focused_marker = "🟠",
   normal_marker = "🔵",
+  swap_marker = "🔄",
   timeout = 15,
 })
 ```
@@ -134,12 +137,14 @@ require("rex-focus-visible-pane").setup({
 | 选项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `key` | `string` | `"cmd+e"` | 触发快捷键。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
+| `swap_key` | `string` | `""` | 交换快捷键，例如 `"cmd+shift+e"`。默认不绑定。请避开切换、编号和取消键。 |
 | `characters` | `string` | `"1234567890"` | 每页候选单键字符顺序。分屏数超出时自动分页。也可扩展为 `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"` 以增大单页容量。 |
 | `next_page_key` | `string` | `"tab"` | 超过单页字符数时切换到下一页的快捷键（循环翻页，未激活或仅单页时透传）。设为 `""` 可禁用。 |
 | `prev_page_key` | `string` | `"shift+tab"` | 超过单页字符数时切换到上一页的快捷键（循环翻页，未激活或仅单页时透传）。设为 `""` 可禁用。 |
-| `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接秒切（对齐 kitty）；设为 `false` 则 2 分屏也显示编号。 |
+| `skip_when_two` | `boolean` | `true` | 仅 2 个可见分屏时是否直接切换或交换。设为 `false` 则 2 分屏也显示编号。 |
 | `focused_marker` | `string` | `"🟠"` | 当前焦点分屏的标题栏高亮图标。 |
-| `normal_marker` | `string` | `"🔵"` | 其他可见分屏的标题栏高亮图标。 |
+| `normal_marker` | `string` | `"🔵"` | 切换时其他可见分屏的标题栏高亮图标。 |
+| `swap_marker` | `string` | `"🔄"` | 交换模式下的分屏标记。 |
 | `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。设为 `0` 可禁用自动超时，或设为更大的正数（如 `150`）以延长超时时间。 |
 
 编辑后可用 `rex config check` 检查。未知选项、类型错误、负数或非有限的超时值会触发配置错误。`characters` 至少包含一个 Rex 支持的可打印 ASCII 单键，不能包含空格。字母不区分大小写，重复键只计一次。
