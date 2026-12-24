@@ -39,7 +39,7 @@
   - 不使用 `rex.mode`，不会触发 Rex 延迟 1 秒弹出的按键模式提示框。
   - 无需开启 Remote Control，也无需更改 Rex 的标题栏或其他界面偏好设置。
 - **手动切换自动退出选择模式**
-  - 激活编号后，无论是鼠标直接点击其他分屏、方向键切焦点、切换标签页、增删/缩放分屏，还是无操作超时，都会自动退出选择模式并无损还原所有分屏原始标题。
+  - 显示编号后，切换焦点或标签页、增删或缩放分屏、调整浮层大小、最小化或还原浮层、交换分屏位置以及无操作超时，都会结束选择并恢复原标题。
 - **完整感知布局状态**
   - 支持任意嵌套分屏、未最小化的浮动分屏以及分屏放大（Zoom）状态。
 - **不干扰日常打字**
@@ -114,6 +114,8 @@ git -C ~/.config/rex/rex-focus-visible-pane pull && rex config reload
 
 通过命令面板的 `Swap Visible Pane` 或 `rex do swap_visible_pane` 交换分屏。执行 `rex do focus_visible_pane_page delta=-1` 可返回上一页。可选参数 `delta` 必须是整数。翻页键与触发键、候选键或取消键冲突时，优先保留原有按键。
 
+默认配置下，双屏运行 `rex do swap_visible_pane` 就会交换位置。多屏时，这条命令只显示编号，还需调用选屏动作，例如 `rex do focus_visible_pane_pick key=2`。交换失败时，实际执行交换的命令返回非零退出码。通过快捷键交换失败时，插件会记录警告并拦住本次按键。
+
 ---
 
 ## 配置选项
@@ -137,7 +139,7 @@ require("rex-focus-visible-pane").setup({
 
 | 选项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `key` | `string` | `"cmd+e"` | 触发快捷键。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
+| `key` | `string` | `"cmd+e"` | 触发快捷键。不能与编号键或取消键重复。设为 `""` 可改为自行通过 `rex.bind` 绑定。 |
 | `swap_key` | `string` | `""` | 交换快捷键，例如 `"cmd+shift+e"`。默认不绑定。请避开切换、编号和取消键。 |
 | `characters` | `string` | `"1234567890"` | 每页候选单键字符顺序。分屏数超出时自动分页。也可扩展为 `"1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"` 以增大单页容量。 |
 | `next_page_key` | `string` | `"tab"` | 超过单页字符数时切换到下一页的快捷键（循环翻页，未激活或仅单页时透传）。设为 `""` 可禁用。 |
@@ -149,6 +151,8 @@ require("rex-focus-visible-pane").setup({
 | `timeout` | `number` | `15` | 无操作自动退出选择模式并还原标题的超时秒数。设为 `0` 可禁用自动超时，或设为更大的正数（如 `150`）以延长超时时间。 |
 
 编辑后可用 `rex config check` 检查。未知选项、类型错误、负数或非有限的超时值会触发配置错误。`characters` 至少包含一个 Rex 支持的可打印 ASCII 单键，不能包含空格。字母不区分大小写，重复键只计一次。
+
+如果 `key` 或 `swap_key` 与编号键或取消键冲突，或两个触发键都启用且相同，插件会在注册快捷键前报错。检查时会识别修饰键别名和顺序。例如，`control+c` 与取消键 `ctrl+c` 冲突，`cmd+shift+e` 和 `shift+cmd+e` 也是同一个快捷键。`characters` 包含 `a` 时，`a` 和 `Shift+A` 都已用于选屏。
 
 ---
 

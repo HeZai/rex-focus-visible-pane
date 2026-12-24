@@ -28,4 +28,45 @@ assert(s.swapped == 3 and s.watcher.stopped and s.win.focused_block_id == 1)
 for _, block in ipairs(s.blocks) do
   assert(block.label == ("中"):rep(40))
 end
-print("双屏直换、选择自身取消、跨页交换和多字节标题还原通过")
+
+-- 按键路径只告警，选屏键不能传给终端。
+for action, method in pairs { swap_visible_pane = "swap_blocks", focus_visible_pane = "focus_block" } do
+  for _, count in ipairs { 2, 3 } do
+    s = setup(count)
+    s.ctx.origin = count == 2 and "key" or nil
+    s.api.session[method] = function()
+      return nil, "目标已关闭"
+    end
+    s.run(action)
+    if count == 3 then
+      assert(s.key("2") and s.watcher.stopped)
+    end
+    assert(#s.warnings == 1 and s.warnings[1]:find("目标已关闭", 1, true))
+    assert(not s.key("2") and s.win.focused_block_id == 1)
+    for i, block in ipairs(s.blocks) do
+      assert(block.label == "分屏" .. i)
+    end
+  end
+end
+
+-- 同一错误经显式动作调用时必须传回给调用方。
+for _, count in ipairs { 2, 3 } do
+  s = setup(count)
+  s.ctx.origin = "api"
+  s.api.session.swap_blocks = function()
+    return nil, "拒绝交换"
+  end
+  local ok, err
+  if count == 2 then
+    ok, err = pcall(s.run, "swap_visible_pane")
+  else
+    s.run("swap_visible_pane")
+    ok, err = pcall(s.run, "focus_visible_pane_pick", { key = "2" })
+    assert(s.watcher.stopped and not s.key("2"))
+  end
+  assert(not ok and err == "拒绝交换" and #s.warnings == 0)
+  for i, block in ipairs(s.blocks) do
+    assert(block.label == "分屏" .. i)
+  end
+end
+print("双屏直换、跨页交换、标题还原和显式交换错误传播通过")

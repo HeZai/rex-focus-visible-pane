@@ -38,4 +38,37 @@ s = setup(3, { key = "tab", characters = "1", prev_page_key = "ctrl+c" })
 assert(s.keys.tab == "focus_visible_pane")
 s.run("focus_visible_pane")
 assert(s.key("ctrl+c") and not s.key("1"))
+
+-- 布局事件尚未送达时，本次按键仍属于翻页操作，后续按键才透传。
+local function check_page_cancel(change)
+  local state = setup(11)
+  state.run("focus_visible_pane")
+  change(state)
+  assert(state.key("tab") and state.watcher.stopped)
+  assert(not state.key("tab") and not state.key("1"))
+  for i, block in ipairs(state.blocks) do
+    assert(block.label == "分屏" .. i)
+  end
+end
+
+check_page_cancel(function(state)
+  state.api.session.view = function()
+    return nil, "无法读取会话"
+  end
+end)
+check_page_cancel(function(state)
+  state.win.tiled_zoomed_block_id = 1
+end)
+check_page_cancel(function(state)
+  local pair = state.win.layers[1].layout.split
+  pair.after.rect[1] = 0.05
+end)
+check_page_cancel(function(state)
+  -- 位置变化但编号顺序不变时，翻页和监听脚本也应一致地退出。
+  state.win.layers[1].layout.split.after.rect[1] = 0.95
+end)
+s = setup(11)
+s.run("focus_visible_pane")
+s.watcher.stopped = true
+assert(not s.key("tab") and not s.key("1"))
 print("分屏翻页、快捷键透传、过期监听隔离通过")
