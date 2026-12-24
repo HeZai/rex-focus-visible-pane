@@ -66,5 +66,14 @@ return function(count, opts, title)
   function state.key(key)
     return state.keys[key](ctx)
   end
+  -- 将最后一个分屏移到浮层，保留按 ID 索引的全部分屏。
+  function state.float_last()
+    local tiled = win.layers[1]
+    local floating = { kind = "floating", state = "normal", layout = tiled.layout.split.after, blocks = { blocks[count] } }
+    tiled.blocks = { unpack(blocks, 1, count - 1) }
+    tiled.layout = tiled.layout.split.before
+    win.layers[2] = floating
+    return floating
+  end
   return state
 end

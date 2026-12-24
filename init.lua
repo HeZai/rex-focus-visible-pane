@@ -101,6 +101,50 @@ local function parse_characters(chars)
   return list
 end
 
+-- 只用规范化后的键检查冲突，实际注册仍交给 Rex 解析原始配置。
+local KEY_ALIASES = {
+  command = "cmd",
+  super = "cmd",
+  meta = "cmd",
+  win = "cmd",
+  windows = "cmd",
+  control = "ctrl",
+  opt = "alt",
+  option = "alt",
+  escape = "esc",
+  plus = "+",
+  bracketleft = "[",
+  bracketright = "]",
+  page_up = "pageup",
+  page_down = "pagedown",
+}
+
+local function normalize_chord(chord)
+  local mods = {}
+  local key = (chord == "+" or chord:sub(-2) == "++") and "+" or ""
+  for part in chord:gmatch("[^+]+") do
+    local name = KEY_ALIASES[part] or part
+    if name == "ctrl" or name == "alt" or name == "shift" or name == "cmd" then
+      mods[name] = true
+    else
+      key = name
+    end
+  end
+  for _, mod in ipairs { "cmd", "shift", "alt", "ctrl" } do
+    if mods[mod] then
+      key = mod .. "+" .. key
+    end
+  end
+  return key
+end
+
+local function normalize_key(key)
+  local value = key:lower():gsub("%s+", "")
+  -- 保留模式前缀和按键序列的先后顺序，仅在单次按键内重排修饰键。
+  local mode, keys = value:match("^([%w_-]+/)(.+)$")
+  return (mode or "") .. (keys or value):gsub("[^>]+", normalize_chord)
+end
+
 -- 加载插件时定位一次，避免首次选屏时同步启动 rex version。
 local function resolve_rex_bin()
   local candidates = {}
@@ -132,19 +176,18 @@ local rex_bin = resolve_rex_bin()
 
 local FULL_RECT = { 0, 0, 1, 1 }
 
--- 平铺和浮动布局共用一次递归，只保留排序需要的左上角坐标。
+-- 坐标用于排序，宽高用于识别左上角不变的尺寸调整。
 local function collect_panes(node, bounds, panes)
   if type(node) ~= "table" then
     return
   end
   if node.block_id then
-    local rect = node.rect or FULL_RECT
-    local x, y = rect[1], rect[2]
-    if bounds then
-      x = bounds[1] + x * bounds[3]
-      y = bounds[2] + y * bounds[4]
-    end
-    table.insert(panes, { block_id = node.block_id, x = x, y = y, floating = bounds ~= nil })
+    -- 浮层子分屏的 rect 也是窗口坐标，缺少 rect 时才回退到浮层边界。
+    local rect = node.rect or bounds or FULL_RECT
+    table.insert(
+      panes,
+      { block_id = node.block_id, x = rect[1], y = rect[2], w = rect[3], h = rect[4], floating = bounds ~= nil }
+    )
   elseif node.split then
     collect_panes(node.split.before, bounds, panes)
     collect_panes(node.split.after, bounds, panes)
@@ -174,7 +217,7 @@ local function visible_panes(win)
   for _, layer in ipairs(win.layers or {}) do
     if layer.kind == "tiled" then
       if win.tiled_zoomed_block_id then
-        table.insert(panes, { block_id = win.tiled_zoomed_block_id, x = 0, y = 0, floating = false })
+        table.insert(panes, { block_id = win.tiled_zoomed_block_id, x = 0, y = 0, w = 1, h = 1, floating = false })
       else
         collect_panes(layer.layout, nil, panes)
       end
@@ -183,13 +226,26 @@ local function visible_panes(win)
     end
   end
 
-  -- 按视觉阅读顺序排序：从上到下（y 容差 0.02），同行从左到右
+  -- 用行首高度划分同行，避免在两两比较时使用容差导致排序不满足传递性。
   table.sort(panes, function(a, b)
-    if math.abs(a.y - b.y) > 0.02 then
-      return a.y < b.y
+    return a.y < b.y
+  end)
+  local row_y
+  for _, pane in ipairs(panes) do
+    if not row_y or pane.y - row_y > 0.02 then
+      row_y = pane.y
     end
-    if math.abs(a.x - b.x) > 0.02 then
+    pane.row = row_y
+  end
+  table.sort(panes, function(a, b)
+    if a.row ~= b.row then
+      return a.row < b.row
+    end
+    if a.x ~= b.x then
       return a.x < b.x
+    end
+    if a.y ~= b.y then
+      return a.y < b.y
     end
     if a.floating ~= b.floating then
       return not a.floating
@@ -234,6 +290,10 @@ end
 -- rex.on 和 rex.after 只能在 rex do 脚本中使用。通过 --args 传入快照，脚本本身保持不变。
 local WATCH_SCRIPT = [[
 local start = rex.args
+local by_id = {}
+for _, pane in ipairs(start.panes) do
+  by_id[pane.block_id] = pane
+end
 
 local function cancel()
   if start.targets then
@@ -254,21 +314,54 @@ local function cancel()
   rex.stop(0)
 end
 
+-- 按 ID 核对位置、尺寸和分屏类型，避免在每次事件中重新排序。
+local function same_layout(win)
+  local count = 0
+  local function matches(node, bounds)
+    if not node then
+      return true
+    end
+    if node.split then
+      return matches(node.split.before, bounds) and matches(node.split.after, bounds)
+    end
+    local pane = by_id[node.block_id]
+    local rect = node.rect or bounds or { 0, 0, 1, 1 }
+    count = count + 1
+    return pane
+      and pane.x == rect[1]
+      and pane.y == rect[2]
+      and pane.w == rect[3]
+      and pane.h == rect[4]
+      and pane.floating == (bounds ~= nil)
+  end
+
+  for _, layer in ipairs(win.layers or {}) do
+    if layer.kind == "tiled" then
+      if win.tiled_zoomed_block_id then
+        count = count + 1
+      elseif not matches(layer.layout) then
+        return false
+      end
+    elseif layer.state ~= "minimized" and not matches(layer.layout, layer.bounds or { 0, 0, 1, 1 }) then
+      return false
+    end
+  end
+  return count == #start.panes
+end
+
 local function check_view()
-  local view = rex.session.view{}
+  local view = rex.session.view {}
   if not view or view.active_window_id ~= start.window_id then
     return cancel()
   end
   for _, win in ipairs(view.windows or {}) do
     if win.window_id == start.window_id then
-      if win.focused_block_id ~= start.focused_block_id or win.zoomed_block_id ~= start.zoomed_block_id then
-        return cancel()
-      end
-      local count = 0
-      for _, layer in ipairs(win.layers or {}) do
-        count = count + #(layer.blocks or {})
-      end
-      if count ~= start.block_count then
+      if
+        win.focused_block_id ~= start.focused_block_id
+        or win.zoomed_block_id ~= start.zoomed_block_id
+        or win.tiled_zoomed_block_id ~= start.tiled_zoomed_block_id
+        or not same_layout(win)
+      then
         return cancel()
       end
       return
@@ -293,7 +386,8 @@ end
 check_view()
 ]]
 
-local function start_watcher(st, snapshot)
+local function start_watcher(st)
+  local snapshot = st.snapshot
   local cmd = { rex_bin, "do", "-s", st.session_id, "-e", WATCH_SCRIPT, "--args", "-" }
   local opts = { detach = true, stdout = false }
   opts.stderr = function(message)
@@ -336,15 +430,14 @@ local function restore_labels(session_id, targets)
   end
 end
 
--- 仅在需要编号时读取原标题，同时统计分屏数供监听脚本核对。
+-- 仅在需要编号时读取原标题。
 local function begin_selection(ctx, view, win, panes, chars, cfg, page, swap)
   local session_id = ctx.session_id or view.session_id
   local revision = view.revision or 0
-  local labels, block_count = {}, 0
+  local labels = {}
   for _, layer in ipairs(win.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
       labels[block.block_id] = block.label or ""
-      block_count = block_count + 1
     end
   end
 
@@ -377,25 +470,23 @@ local function begin_selection(ctx, view, win, panes, chars, cfg, page, swap)
     server = ctx.server,
     key = session_key(ctx.server, session_id),
     started_at = now,
-    token = now .. "-" .. token_seq,
     targets = targets,
     swap = swap,
     page = page,
     page_count = page_count,
-    window_id = win.window_id,
-    focused_block_id = win.focused_block_id,
-    pane_count = #panes,
+    snapshot = {
+      revision = revision,
+      window_id = win.window_id,
+      focused_block_id = win.focused_block_id,
+      zoomed_block_id = win.zoomed_block_id,
+      tiled_zoomed_block_id = win.tiled_zoomed_block_id,
+      panes = panes,
+      token = now .. "-" .. token_seq,
+      timeout = cfg.timeout,
+    },
   }
   pending_by_session[st.key] = st
-  local watcher, err = start_watcher(st, {
-    revision = revision,
-    window_id = win.window_id,
-    focused_block_id = win.focused_block_id,
-    zoomed_block_id = win.zoomed_block_id,
-    block_count = block_count,
-    token = st.token,
-    timeout = cfg.timeout,
-  })
+  local watcher, err = start_watcher(st)
   if not watcher then
     pending_by_session[st.key] = nil
     warn("启动分屏监听失败", err)
@@ -420,14 +511,56 @@ local function cleanup_session(st)
   end
 end
 
--- 两屏直达和多屏选定共用同一入口。交换时保持焦点跟随原分屏。
-local function select_pane(session_id, source, target, swap)
+-- 监听通知可能晚于按键。还原标题后再核对布局，覆盖还原期间发生的变化。
+local function current_layout(snapshot)
+  local view = rex.session.view {}
+  if not view or view.active_window_id ~= snapshot.window_id then
+    return
+  end
+  local win = find_active_window(view)
+  if
+    not win
+    or win.window_id ~= snapshot.window_id
+    or win.focused_block_id ~= snapshot.focused_block_id
+    or win.zoomed_block_id ~= snapshot.zoomed_block_id
+    or win.tiled_zoomed_block_id ~= snapshot.tiled_zoomed_block_id
+  then
+    return
+  end
+  local panes = visible_panes(win)
+  if #panes ~= #snapshot.panes then
+    return
+  end
+  for i, pane in ipairs(panes) do
+    local old = snapshot.panes[i]
+    if
+      pane.block_id ~= old.block_id
+      or pane.x ~= old.x
+      or pane.y ~= old.y
+      or pane.w ~= old.w
+      or pane.h ~= old.h
+      or pane.floating ~= old.floating
+    then
+      return
+    end
+  end
+  return view, win, panes
+end
+
+-- 两屏直达和多屏选定共用同一入口。按键失败只告警，显式交换向调用方报告失败。
+local function select_pane(session_id, source, target, swap, origin)
   if not swap then
-    rex.session.focus_block { session_id = session_id, block_id = target }
+    local _, err = rex.session.focus_block { session_id = session_id, block_id = target }
+    if err then
+      warn("切换分屏失败", err)
+    end
   elseif source and source ~= target then
     local _, err = rex.session.swap_blocks { session_id = session_id, block_id = source, other_block_id = target }
     if err then
-      error(err, 0)
+      if origin ~= "key" then
+        error(err, 0)
+      end
+      warn("交换分屏失败", err)
     end
   end
 end
@@ -436,9 +569,8 @@ function M.setup(user_opts)
   local cfg = merge_config(user_opts)
   local char_list = parse_characters(cfg.characters)
 
-  local swap_key = cfg.swap_key:lower()
   local pick_keys = {}
-  local bound = { [cfg.key:lower()] = true, escape = true, esc = true, ["ctrl+c"] = true }
+  local bound = { esc = true, ["ctrl+c"] = true }
   for _, ch in ipairs(char_list) do
     local lower = ch:lower()
     pick_keys[lower] = ch
@@ -446,11 +578,14 @@ function M.setup(user_opts)
       pick_keys["shift+" .. lower] = ch
     end
   end
-  if swap_key ~= "" then
-    if bound[swap_key] or pick_keys[swap_key] then
-      error("rex-focus-visible-pane: swap_key conflicts with a trigger, selection or cancel key", 0)
+  for _, option in ipairs { "key", "swap_key" } do
+    local key = normalize_key(cfg[option])
+    if key ~= "" then
+      if bound[key] or pick_keys[key] then
+        error(("rex-focus-visible-pane: %s conflicts with another binding for '%s'"):format(option, key), 0)
+      end
+      bound[key] = true
     end
-    bound[swap_key] = true
   end
 
   local function expired(st)
@@ -458,10 +593,10 @@ function M.setup(user_opts)
     return (cfg.timeout > 0 and os.time() - st.started_at > cfg.timeout) or (st.watcher and not st.watcher:running())
   end
 
-  local function handle_pick_key(ctx, wanted_char, expected_token)
+  local function handle_pick_key(ctx, wanted_char, origin, expected_token)
     local st = pending_by_session[session_key(ctx.server, ctx.session_id)]
     -- 无选择时透传按键，过期监听进程的取消请求不能影响新的选择。
-    if not st or (expected_token and expected_token ~= "" and st.token ~= expected_token) then
+    if not st or (expected_token and expected_token ~= "" and st.snapshot.token ~= expected_token) then
       return false
     end
 
@@ -472,7 +607,13 @@ function M.setup(user_opts)
     end
     local target = st.targets[wanted_char]
     if target then
-      select_pane(st.session_id, st.focused_block_id, target.block_id, st.swap)
+      if not current_layout(st.snapshot) then
+        if st.swap and origin ~= "key" then
+          error("交换分屏失败，选屏布局已失效", 0)
+        end
+        return true
+      end
+      select_pane(st.session_id, st.snapshot.focused_block_id, target.block_id, st.swap, origin)
     end
     return true
   end
@@ -492,14 +633,9 @@ function M.setup(user_opts)
     if timed_out then
       return false
     end
-    local view = rex.session.view {}
-    local win = find_active_window(view)
-    if not win or win.window_id ~= st.window_id or win.focused_block_id ~= st.focused_block_id then
-      return false
-    end
-    local panes = visible_panes(win)
-    if #panes ~= st.pane_count then
-      return false
+    local view, win, panes = current_layout(st.snapshot)
+    if not view then
+      return true
     end
     local page = (st.page - 1 + delta % st.page_count) % st.page_count + 1
     begin_selection(ctx, view, win, panes, char_list, cfg, page, st.swap)
@@ -529,7 +665,7 @@ function M.setup(user_opts)
     end
     if cfg.skip_when_two and #panes == 2 then
       local other = win.focused_block_id == panes[1].block_id and panes[2] or panes[1]
-      select_pane(session_id, win.focused_block_id, other.block_id, swap)
+      select_pane(session_id, win.focused_block_id, other.block_id, swap, ctx.origin)
     elseif session_id then
       begin_selection(ctx, view, win, panes, char_list, cfg, 1, swap)
     end
@@ -564,7 +700,7 @@ function M.setup(user_opts)
     category = "Pane",
     args = { key = "string" },
     run = function(ctx, args)
-      handle_pick_key(ctx, (args.key or ""):upper())
+      handle_pick_key(ctx, (args.key or ""):upper(), ctx.origin)
     end,
   }
 
@@ -585,29 +721,29 @@ function M.setup(user_opts)
     category = "Pane",
     args = { token = "string?" },
     run = function(ctx, args)
-      handle_pick_key(ctx, nil, args.token)
+      handle_pick_key(ctx, nil, ctx.origin, args.token)
     end,
   }
 
   -- 绑定触发快捷键
-  if cfg.key and cfg.key ~= "" then
+  if cfg.key ~= "" then
     rex.bind(cfg.key, "focus_visible_pane")
   end
 
-  if swap_key ~= "" then
+  if cfg.swap_key ~= "" then
     rex.bind(cfg.swap_key, "swap_visible_pane")
   end
 
   -- 绑定候选单键拦截函数（未激活选择时 return false 直接透传给终端）
   for key, ch in pairs(pick_keys) do
     rex.bind(key, function(ctx)
-      return handle_pick_key(ctx, ch)
+      return handle_pick_key(ctx, ch, "key")
     end)
   end
 
   -- 优先保留已有的触发、选屏和取消键。
   local function bind_page_key(key, delta)
-    local name = key:lower()
+    local name = normalize_key(key)
     if key ~= "" and not bound[name] and not pick_keys[name] then
       bound[name] = true
       rex.bind(key, function(ctx)

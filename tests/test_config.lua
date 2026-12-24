@@ -34,6 +34,30 @@ for _, value in ipairs { -1, 0 / 0, math.huge, -math.huge, "15", false } do
   reject({ timeout = value }, "timeout")
 end
 reject(setmetatable({}, { __index = { timeout = "15" } }), "timeout")
+for _, key in ipairs { "1", "A", "shift+a", "SHIFT+A", "escape", "ESC", "CTRL+C" } do
+  reject({ key = key, characters = "1a" }, "key conflicts")
+  reject({ swap_key = key, characters = "1a" }, "swap_key conflicts")
+end
+reject({ swap_key = "CMD+E" }, "swap_key conflicts")
+for _, key in ipairs { "control+c", " Control + C ", "ctrl+ctrl+c", "c+ctrl" } do
+  reject({ key = key }, "key conflicts")
+  reject({ swap_key = key }, "swap_key conflicts")
+end
+for _, key in ipairs { "cmd+shift+e", "Command+Shift+E", "super+shift+e", "meta+shift+e", "win+shift+e" } do
+  reject({ key = key, swap_key = "shift+cmd+e" }, "swap_key conflicts")
+end
+reject({ key = "opt+control+x", swap_key = "CTRL+OPTION+X" }, "swap_key conflicts")
+reject({ key = "control+b>cmd+shift+e", swap_key = "ctrl+b>shift+cmd+e" }, "swap_key conflicts")
+reject({ key = "plus", characters = "+" }, "key conflicts")
+reject({ key = "bracketleft", characters = "[" }, "key conflicts")
+
+-- 翻页键应让位于等价的已有快捷键，互相冲突时保留第一个。
+local pages = setup(3, { key = "cmd+shift+e", next_page_key = "shift+cmd+e", prev_page_key = "control+c" })
+assert(pages.keys["cmd+shift+e"] == "focus_visible_pane" and not pages.keys["shift+cmd+e"] and not pages.keys["control+c"])
+pages = setup(3, { next_page_key = "option+shift+e", prev_page_key = "shift+alt+e" })
+assert(pages.keys["option+shift+e"] and not pages.keys["shift+alt+e"])
+local distinct = setup(3, { key = "ctrl+b>c", swap_key = "ctrl+c>b", characters = "c" })
+assert(distinct.keys["ctrl+b>c"] and distinct.keys["ctrl+c>b"] and distinct.keys.c)
 for _, value in ipairs { "", "1 2", "abc\n", "中文" } do
   reject({ characters = value }, "characters")
 end
