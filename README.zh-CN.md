@@ -4,7 +4,7 @@
 
 **专为 [Rex](https://www.superlogical.com/rex) 打造的纯 Lua 仿 kitty `focus_visible_window`（`Cmd+E`）可见分屏单键快速切换扩展。**
 
-[![v0.1.0](https://img.shields.io/badge/version-0.1.0-00875a?style=flat-square)](./init.lua)
+[![v0.1.1](https://img.shields.io/badge/version-0.1.1-00875a?style=flat-square)](./init.lua)
 [![Rex](https://img.shields.io/badge/Rex-Lua%20Extension-1e66f5?style=flat-square)](https://www.superlogical.com/rex/docs)
 [![Lua](https://img.shields.io/badge/Lua-5.1-2C2D72?style=flat-square&logo=lua&logoColor=white)](https://www.superlogical.com/rex/docs/reference/lua)
 [![Zero Config](https://img.shields.io/badge/Rex%20%E8%AE%BE%E7%BD%AE-%E9%9B%B6%E6%94%B9%E5%8A%A8-fe640b?style=flat-square)](#%E8%AE%BE%E8%AE%A1%E6%80%9D%E8%B7%AF)
